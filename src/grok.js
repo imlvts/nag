@@ -31,22 +31,40 @@ export function grokArgs({ system, prompt, schema }) {
     '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp', '--tmpfs', '/home', '--bind', GROK_HOME, home, ...dirs.flatMap(d => ['--tmpfs', `${home}/${d}`]),
     '--ro-bind-data', '3', `${home}/config.toml`, // empty, so no setting can loosen this
     '--dir', '/work', '--chdir', '/work', '--ro-bind', binary(), '/grok',
-    '/grok', '-p', prompt, '--system-prompt', system, '--json-schema', JSON.stringify(schema), '--output-format', 'json', '--tools', TOOLS, '--disallowed-tools', OFF,
+    // Not --json-schema: with it grok also writes placeholder answers while searching, and then rejects them all.
+    '/grok', '-p', prompt, '--system-prompt', `${system}\n\nYour final message must be exactly one JSON object that matches this JSON Schema, with no other text:\n${JSON.stringify(schema)}`, '--output-format', 'json', '--tools', TOOLS, '--disallowed-tools', OFF,
     '--permission-mode', 'dontAsk', '--allow', 'WebSearch', '--allow', 'WebFetch', '--no-memory', '--no-subagents', '--no-plan',
     // Default effort found the same things at four times the cost.
     '--reasoning-effort', 'low', '--max-turns', '15'];
 }
 
-// Its structured answer is sometimes malformed; asking again usually works.
+// The last complete JSON object in the text; anything before it is a draft.
+export function lastObject(text) {
+  let found = null;
+  for (let i = text.indexOf('{'); i >= 0;) {
+    let depth = 0, str = false, j = i;
+    for (; j < text.length; j++) {
+      const c = text[j];
+      if (str) { if (c === '\\') j++; else if (c === '"') str = false; } else if (c === '"') str = true; else if (c === '{') depth++; else if (c === '}' && !--depth) break;
+    }
+    if (depth) return null; // cut off, so whatever came before is not the final answer
+    try { found = JSON.parse(text.slice(i, j + 1)); } catch { found = null; }
+    i = text.indexOf('{', j + 1);
+  }
+  return found;
+}
+const fits = (v, s) => s.type === 'object' ? !!v && typeof v === 'object' && !Array.isArray(v) && (s.required ?? []).every(k => k in v) && Object.entries(s.properties ?? {}).every(([k, p]) => v[k] === undefined || fits(v[k], p))
+  : s.type === 'array' ? Array.isArray(v) && v.every(x => fits(x, s.items)) : s.type === 'string' ? typeof v === 'string' : s.type === 'integer' ? Number.isInteger(v) : true;
+
 export async function runGrok(o) {
   const r = await once(o);
-  if (r.ok || !/valid JSON|schema/i.test(r.error)) return r;
+  if (r.ok || !r.malformed) return r;
   const again = await once(o);
   return { ...again, cost: (r.cost ?? 0) + (again.cost ?? 0) || undefined };
 }
 function once({ timeoutSec = 300, ...o }) {
   return new Promise(resolve => {
-    const fail = (error, cost) => resolve({ ok: false, error: `grok: ${error}`, cost });
+    const fail = (error, cost, malformed) => resolve({ ok: false, error: `grok: ${error}`, cost, malformed });
     let out = '', err = '', late = false, p;
     const empty = fs.openSync('/dev/null', 'r');
     try { p = spawn('bwrap', grokArgs(o), { env: { PATH: process.env.PATH }, stdio: ['ignore', 'pipe', 'pipe', empty] }); } catch (e) { return fail(e.message); } finally { fs.closeSync(empty); }
@@ -59,8 +77,9 @@ function once({ timeoutSec = 300, ...o }) {
       // grok ignores an allowlist entry it doesn't know and leaves its other tools on, so a rename must not go unnoticed.
       if (/--tools .*names? no tool/.test(err)) return fail('this version does not know the web tools nag limits it to, so its answer was not used');
       let j; try { j = JSON.parse(out.slice(out.indexOf('{'))); } catch { return fail(truncate((err || out).trim() || `exit code ${code}`, 300)); }
-      const output = j.structuredOutput ?? j.structured_output;
-      if (!output) return fail(truncate(j.structuredOutputError || j.message || j.errors?.join('; ') || 'no usable answer', 300), j.total_cost_usd);
+      if (j.is_error || j.type === 'error') return fail(truncate(j.message || j.errors?.join('; ') || j.subtype || 'failed', 300), j.total_cost_usd);
+      const output = lastObject(String(j.result ?? j.text ?? ''));
+      if (!output || !fits(output, o.schema)) return fail('its answer was not in the expected form', j.total_cost_usd, true);
       resolve({ ok: true, output, usage: j.usage, cost: j.total_cost_usd ?? undefined });
     });
   });
