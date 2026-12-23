@@ -5,6 +5,7 @@ import { REPO, HOST, newId, truncate, expandHome } from './util.js';
 import { fmt, parseTime } from './time.js';
 import { runAgent, runProcess } from './agent.js';
 import { flatten } from './config.js';
+import { launchRc, rcText } from './rc.js';
 import { overLimit, usage } from './limits.js';
 import { TASK_OPEN, sha } from './store.js';
 import * as sessions from './sessions.js';
@@ -23,7 +24,7 @@ export const SCHEMA = {
     replyImage: { type: 'string', description: 'Optional path of an image file to attach to the reply.' },
     replyButtons: BUTTONS,
     actions: { type: 'array', items: { type: 'object', required: ['type', 'why'], additionalProperties: false, properties: {
-      type: { type: 'string', enum: ['task_add', 'task_update', 'notify', 'note', 'propose', 'withdraw'] }, why: str, proposal: str,
+      type: { type: 'string', enum: ['task_add', 'task_update', 'notify', 'note', 'propose', 'withdraw', 'launch'] }, why: str, proposal: str, repo: str,
       title: str, goal: str, task: str, due: str, remindAt: str, nagEvery: { type: 'number' }, notes: str, exact: bool,
       status: { type: 'string', enum: ['open', 'doing', 'done', 'dropped'] },
       text: str, image: str, buttons: BUTTONS,
@@ -133,7 +134,7 @@ export async function buildPrompt(store, { kind, goal, messages = [], instructio
   return { text: s.join('\n\n'), seen, hashes };
 }
 
-// Applies one action. Throws with a reason if it isn't allowed.
+// Applies one action (may return a promise). Throws with a reason if it isn't allowed.
 function applyAction(store, a, { kind, meta, goal, chatChannel }) {
   const tz = store.config().timezone, fromUser = kind === 'chat';
   const time = v => v === undefined || v === '' ? undefined : v === 'none' ? null : parseTime(v, tz).toISOString();
@@ -161,6 +162,9 @@ function applyAction(store, a, { kind, meta, goal, chatChannel }) {
     case 'propose':
       if (!PROPOSABLE.includes(a.kind)) throw new Error(`can't propose "${a.kind}"`);
       return createProposal(store, { kind: a.kind, goal: a.goal || goal, content: a.content, key: a.key, value: a.value, why: a.why, channel: chatChannel }, m);
+    case 'launch':
+      if (!fromUser) throw new Error('only when the user asks for it in chat');
+      return launchRc(store, a.repo, m).then(r => store.addNotif({ kind: 'result', text: rcText(r), channel: chatChannel, exact: true, why: a.why }, m));
     case 'withdraw': return withdraw(store, a.proposal, m);
     default: throw new Error(`unknown action ${a.type}`);
   }
@@ -217,7 +221,7 @@ export async function think(store, { kind, goal, messages = [], instruction, cau
   if (before) restoreProtected(store, before, startEv, meta);
   const rejected = [], applied = [];
   if (r.ok) for (const act of Array.isArray(r.output.actions) ? r.output.actions : []) {
-    try { const x = applyAction(store, act, { kind, meta, goal, chatChannel: channel === 'cli' ? undefined : channel }); applied.push({ type: act.type, id: x?.id }); }
+    try { const x = await applyAction(store, act, { kind, meta, goal, chatChannel: channel === 'cli' ? undefined : channel }); applied.push({ type: act.type, id: x?.id }); }
     catch (e) { rejected.push({ type: act.type, reason: e.message }); store.event('action.rejected', { ...meta, goal: act.goal, why: act.why, action: act, error: e.message }); }
   }
   const ended = new Date(), summary = r.ok ? r.output.summary : undefined;

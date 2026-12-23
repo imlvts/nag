@@ -38,6 +38,7 @@ goals      nag goal add <id> --title "..." [--check cron] [--file f | --body s]
            nag goal set <id> <field> <value>                  title status check tools approvedTools dirs context
 talk       nag ask "<message>" [--image f]                    same brain as the chat bots
            nag send "<text>" [--image f] [--task t] [--at t]  message yourself through the bots
+           nag rc [repo]                                      start claude --rc in a listed repo, in tmux
            nag check [goal]                                   run a goal check or the daily review now
 decide     nag approve <p-id> | nag reject <p-id>
 config     nag config [get <key> | set <key> <value>] | pause | resume
@@ -217,6 +218,12 @@ export async function main(argv) {
       for (const x of r.applied) { const n = x.type === 'notify' && store.notif(x.id); console.log(n ? `- message queued: ${n.text}` : `- ${x.type} ${x.id ?? ''}`); }
       for (const x of r.rejected) console.log(`- rejected ${x.type}: ${x.reason}`);
       return changed();
+    }
+    case 'rc': {
+      if (nested) fail('use a launch action');
+      const { launchRc, rcText, repos } = await import('./rc.js');
+      if (!a[0]) return console.log(repos(store).map(r => `${r.name}  ${r.dir}`).join('\n') || 'none yet: nag config set rc.repos \'["~/projects/x"]\'');
+      console.log(rcText(await launchRc(store, a[0], meta))); return changed();
     }
     case 'note': store.writeNote({ goal: o.goal, file: a[0], content: o.body ?? stdin(), append: o.append }, meta); await changed(); return console.log('saved');
     case 'sync': { const r = await syncDb(store, HOST); if (r.error) fail(r.error); return console.log([r.committed && 'committed', r.pulled && 'pulled', r.pushed && 'pushed'].filter(Boolean).join(', ') || 'nothing to do'); }

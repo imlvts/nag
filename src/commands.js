@@ -1,6 +1,7 @@
 // Chat commands answered instantly, without spending an agent run.
 import { fmt } from './time.js';
 import { usage } from './limits.js';
+import { repos } from './rc.js';
 import { explain } from './explain.js';
 
 export const HELP = `Just write to me normally, or:
@@ -9,6 +10,7 @@ export const HELP = `Just write to me normally, or:
 /goals - your goals
 /why <id> - why something happened
 /check [goal] - look at things now
+/rc [repo] - start claude with remote control in a repo
 /pause, /resume - stop or restart nagging`;
 
 export function taskLine(t, tz) {
@@ -25,8 +27,8 @@ export function statusText(store) {
 }
 export const goalsText = store => store.goals().map(g => `${g.id}: ${g.title} [${g.status}]${g.check ? ` check "${g.check}"` : ''}`).join('\n') || 'No goals yet. Tell me one and I\'ll write it down for your approval.';
 
-// Returns text, or null if this isn't a known command.
-export function command(store, text, meta, { check }) {
+// Returns text, or null if the answer comes later or this isn't a command.
+export function command(store, text, meta, { check, rc }) {
   const m = /^\/(\w+)(?:@\w+)?(?:\s+(.*))?$/s.exec(text.trim());
   if (!m) return null;
   const arg = m[2]?.trim();
@@ -36,6 +38,7 @@ export function command(store, text, meta, { check }) {
     case 'tasks': return store.tasks().map(t => taskLine(t, store.config().timezone)).join('\n') || 'No open tasks.';
     case 'goals': return goalsText(store);
     case 'why': return arg ? explain(store, arg) : 'Which one? /why t-xxxxx (ids are shown in /tasks and in my explanations)';
+    case 'rc': if (arg) { rc(arg); return null; } return `Repos: ${repos(store).map(r => r.name).join(', ') || 'none yet; set rc.repos'}`;
     case 'pause': store.setConfig('paused', true, meta); return 'Paused. No nags or scheduled checks until /resume. Reminders you set for an exact time still come.';
     case 'resume': store.setConfig('paused', false, meta); return 'Resumed.';
     case 'check': if (arg) store.goal(arg); check(arg); return arg ? `Checking ${arg}.` : 'Reviewing everything.';

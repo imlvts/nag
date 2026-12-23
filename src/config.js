@@ -19,6 +19,7 @@ export const DEFAULTS = {
   limits: { // rolling windows
     chatRunsPerDay: 80, autoRunsPerDay: 20, runsPerHour: 20, usdPerDay: 5,
     nagsPerDay: 10, nagsPerHour: 4,
+    rcOpen: 4, rcPerHour: 8, // claude --rc windows: open at once, started per hour
   },
   nag: { everyMinutes: 1440, maxRepeats: 5 },
   sync: { everyMinutes: 5, push: true },
@@ -30,6 +31,8 @@ export const DEFAULTS = {
   session: { idleMinutes: 60, maxTokens: 80000 },
   context: { messages: 30, events: 40, summaries: 10 },
   media: { maxMb: 10 },
+  // `claude --rc` may be started from chat only in these repos ("~/path" or "name=~/path"), as windows of this tmux session.
+  rc: { session: 'main', repos: [] },
 };
 
 const isObj = v => v && typeof v === 'object' && !Array.isArray(v);

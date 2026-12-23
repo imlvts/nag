@@ -9,6 +9,7 @@ const label = e => ({
   'reminder.fire': `reminder time for "${e.title}" came (time #${e.count})`,
   'run.start': `${e.provider} ran: ${e.kind}${e.goal ? ` ${e.goal}` : ''} (${e.run})`,
   'conversation.summary': `conversation on ${e.via} summarized: "${truncate(e.text || 'nothing worth keeping', 200)}"`,
+  'rc.launch': `claude --rc started in ${e.repo}`,
   'task.add': `task added: "${e.title}" by ${e.actor}`,
   'goal.add': `goal "${e.goal}" added by ${e.actor}`,
   'goal.edit': `goal "${e.goal}" edited by ${e.actor}`,

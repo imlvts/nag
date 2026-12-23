@@ -10,6 +10,7 @@ import { closeAgents } from './agent.js';
 import { endIdle, summarized } from './sessions.js';
 import { deliver, press, applyEdits } from './notify.js';
 import { command } from './commands.js';
+import { launchRc, rcText, repos } from './rc.js';
 import { createProposal, expire } from './proposals.js';
 import { fmt } from './time.js';
 import { Telegram } from './channels/telegram.js';
@@ -204,9 +205,11 @@ export class Daemon {
     if (!images.length && text.trim().startsWith('/')) {
       const ev = this.store.event('msg.command', { ...meta, text });
       let out;
-      try { out = command(this.store, text, { actor: 'user', via: channel, cause: ev.id }, { check: g => this.check(g ? 'goal' : 'review', g, ev.id, channel) }); } catch (e) { out = e.message; }
-      this.store.addNotif({ kind: 'reply', text: out, channel, exact: true }, { actor: 'nag', via: channel, cause: ev.id });
-      return void this.flush();
+      const reply = (text, buttons) => { this.store.addNotif({ kind: 'reply', text, buttons, channel, exact: true }, { actor: 'nag', via: channel, cause: ev.id }); return void this.flush(); };
+      const rc = name => launchRc(this.store, name, { actor: 'user', via: channel, cause: ev.id }).then(r => reply(rcText(r)), e => reply(`Could not start it: ${e.message}`));
+      try { out = command(this.store, text, { actor: 'user', via: channel, cause: ev.id }, { check: g => this.check(g ? 'goal' : 'review', g, ev.id, channel), rc }); } catch (e) { out = e.message; }
+      if (!out) return;
+      return reply(out, /^\/rc\s*$/.test(text.trim()) ? repos(this.store).map(r => ({ label: r.name, do: 'say', text: `/rc ${r.name}` })) : []);
     }
     const saved = [];
     for (const b of images) try { saved.push(this.store.saveMedia(b)); } catch (e) { text += `\n[image not saved: ${e.message}]`; }
