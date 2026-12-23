@@ -1,0 +1,97 @@
+# nag
+
+A personal assistant that knows your long-term goals, does what can be automated, and messages you on Telegram or Discord about what needs you.
+
+**The one rule:** you decide what the system is and what the goals are. The assistant helps you figure it out and organize it. In code: agents cannot write goals, settings or nag's source. They can only file a *proposal*, and you get Approve / Reject buttons showing the exact change.
+
+## Setup
+
+Needs Node 22.13+, git, and a logged-in `claude` or `codex`.
+
+```bash
+git clone <this repo> nag && cd nag && npm ci
+./bin/nag.js init --tz Europe/Berlin     # creates ../nag-db
+./bin/nag.js install --service           # `nag` command, claude/codex skill, systemd user service (launchd on macOS)
+nag doctor
+```
+
+Bot tokens go in `~/.config/nag/config.toml`, outside both repos (or use `nag secret set telegram`):
+
+```toml
+[discord]
+AUTH_TOKEN="..."
+
+[telegram]
+AUTH_TOKEN="..."
+```
+
+Then message your bot. It replies with the `nag config set telegram.owner <id>` command that pairs it with you. Everyone else is ignored. For Discord, the bot must share a server with you; no privileged intents are needed.
+
+**Moving to another machine:** same steps, with `nag init --clone <nag-db url>`, then add tokens and run `nag takeover`. Only the active machine runs the bots; the CLI works on all of them through git.
+
+Logs: `journalctl --user -u nag -f`. Restart: `systemctl --user restart nag`.
+
+## How it works
+
+```
+Telegram / Discord / CLI ─┐                      ┌─ validate, limit, log ─ nag-db (git)
+cron per goal, daily review ─► claude or codex ─► JSON actions
+task reminders ───────────────────(no model)─────► outbox ─ quiet hours, limits ─► you
+```
+
+- **Agents only return JSON.** By default they can read nag-db and nothing else. nag checks each action, applies it and logs it with its reason.
+- **Reminders use no model**, so they are free and reliable. They repeat until you tap Done, Snooze or Drop, and give up after `nag.maxRepeats`.
+- **Everything outgoing has a "Why?" button**, answered from the log and not made up by a model. `nag why <id>` does the same.
+- **Limits** cover runs per hour and day, estimated dollars per day, and nags per hour and day. They are counted from the log, so a restart doesn't reset them. `usdPerDay` works with claude only; codex reports no cost.
+
+## Goals
+
+`goals/<id>/goal.md` in nag-db. Each goal picks how it is tracked:
+
+```
+---
+title: "Ship the parser"
+check: 0 10 * * 1-5
+context: ["git -C ~/projects/parser log --oneline -15", "gh issue list -R me/parser"]
+dirs: ["~/projects/parser"]
+tools: ["WebSearch"]
+approvedTools: ["Bash(gh issue comment *)"]
+---
+What I want and why.
+```
+
+| field | meaning |
+|---|---|
+| `check` | cron for its own check; otherwise the daily review covers it |
+| `context` | shell commands run before each check, output shown to the agent. Any CLI is a data source: git, mail, calendars |
+| `dirs` | folders the agent may read |
+| `tools` | extra claude tools it may always use, e.g. `mcp__notion__search` |
+| `approvedTools` | tools it may use only for an action you approved |
+
+A goal with `tools` always gets its own run, so text from one goal's sources can't reach another goal's tools. codex has no per-tool grants: it gets a read-only sandbox, or a writable one for approved actions. Its read-only sandbox can read files outside nag-db.
+
+The agent keeps its own notes beside it, mainly `status.md`. Your standing instructions go in `instructions.md`.
+
+## nag-db
+
+| path | what |
+|---|---|
+| `events/YYYY-MM.jsonl` | append-only log of everything, with `why` and `cause` |
+| `runs/` | every agent run: full prompt, output, cost |
+| `goals/ tasks/ proposals/ notes/` | current state |
+| `outbox/ sent/` | every message |
+| `media/` | images |
+| `config.json` | your changes to the defaults in `src/config.js` |
+
+It contains your private messages, so keep its remote private. Query it with `nag log` or `nag sql "select ..."`.
+
+## Upgrading itself
+
+- **New commits:** checked every 12h; you get an Upgrade button (`upgrade.mode`: ask, auto, off). It installs, runs the tests, and goes back if they fail or the new version won't start.
+- **Changing its own code:** ask for it in chat. After you approve, an agent works on a separate branch and runs the tests, and you approve again before it is merged.
+
+Both need a clean checkout.
+
+## Development
+
+`npm test` uses a fake Telegram server and a fake agent, so it costs nothing. `NAG_DB` and `NAG_CONFIG_DIR` point nag at another db and config.

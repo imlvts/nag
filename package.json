@@ -1,0 +1,19 @@
+{
+  "name": "nag",
+  "version": "0.1.0",
+  "description": "Personal assistant that tracks your goals, does what it can, and nags you about the rest",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "nag": "bin/nag.js"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js"
+  },
+  "dependencies": {
+    "discord.js": "^14.29.0"
+  }
+}
