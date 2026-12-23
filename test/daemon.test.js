@@ -102,3 +102,29 @@ test('discord: pairing, message, buttons, edit', async () => {
   await dc.interaction({ isButton: () => true, user: { id: '8' }, deferUpdate: async () => {} }); await dc.interaction({ isButton: () => true, user: { id: '7' }, customId: 'n|a|0', deferUpdate: async () => {} }); assert.equal(got.at(-1).data, 'n|a|0');
   await dc.edit(ref, 'done'); assert.deepEqual(out.at(-1).components, []); dc.owner = null; await dc.message(m('8')); assert.match(replies[0], /discord.owner 8/);
 });
+
+const propose = (goal, body, why = 'w') => ({ type: 'propose', kind: 'goal_add', goal, content: `---\ntitle: T\n---\n${body}`, why });
+const edited = (tg, re) => until(() => tg.sent.find(m => m.method === 'editMessageText' && re.test(m.text)), `edit ${re}`);
+
+test('a revised proposal replaces the old one and removes its buttons', async t => {
+  const { s, tg } = await boot(t);
+  answer({ reply: 'drafted', actions: [propose('pm', 'VERSION-1')] }); tg.write('add goal'); const old = await text(tg, /VERSION-1/);
+  answer({ reply: 'revised', actions: [propose('pm', 'VERSION-2')] }); tg.write('change it'); const cur = await text(tg, /Revised, replaces[\s\S]*VERSION-2/);
+  const e = await edited(tg, /VERSION-1[\s\S]*Replaced by a newer version/); assert.deepEqual(e.reply_markup.inline_keyboard, []);
+  assert.equal(s.proposals().length, 1);
+  tg.press(tg.buttons(old)[0].callback_data); await until(() => s.events({ type: 'button' }).length === 1, 'late tap'); assert.deepEqual(s.goalIds(), [], 'a late tap on the old one does nothing');
+  tg.press(tg.buttons(cur)[0].callback_data); await until(() => s.goalIds().length, 'goal'); assert.match(s.goal('pm').body, /VERSION-2/);
+  await edited(tg, /VERSION-2[\s\S]*added/); assert.equal(s.proposals().length, 0);
+});
+
+test('proposals overtaken by events close themselves; unrelated ones stay', async t => {
+  const { s, tg, d } = await boot(t, {}, s => s.saveGoal('g', formatGoal({ title: 'G', tools: ['WebSearch'] }), U, { create: true }));
+  const act = c => ({ type: 'propose', kind: 'action', goal: 'g', content: c, why: 'w' });
+  answer({ reply: 'ok', actions: [{ type: 'propose', kind: 'goal_edit', goal: 'g', content: '---\ntitle: G2\n---\n', why: 'w' }, act('one'), act('two'), { type: 'propose', kind: 'config_set', key: 'nag.maxRepeats', value: '3', why: 'w' }] });
+  tg.write('hi'); await text(tg, /maxRepeats/); assert.equal(s.proposals().length, 4);
+  s.saveGoal('g', formatGoal({ title: 'Mine', tools: ['WebSearch'] }), U); s.setConfig('nag.maxRepeats', 3, U); await d.tick();
+  await edited(tg, /changed since this was proposed/); await edited(tg, /already has that value/); assert.deepEqual(s.proposals().map(p => p.content).sort(), ['one', 'two']);
+  answer({ reply: 'ok', actions: [{ type: 'withdraw', proposal: s.proposals().find(p => p.content === 'one').id, why: 'you said forget it' }] }); tg.write('forget one'); await edited(tg, /one[\s\S]*Withdrawn/);
+  const { decide } = await import('../src/proposals.js'); decide(s, s.proposals()[0].id, false, { actor: 'user', via: 'cli' }); await d.tick(); await edited(tg, /two[\s\S]*Rejected/); // decided on the command line
+  assert.deepEqual(s.list('edits'), []);
+});

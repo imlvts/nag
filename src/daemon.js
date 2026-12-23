@@ -8,9 +8,9 @@ import { syncDb } from './git.js';
 import { think, chat, summarize, taskButtons } from './brain.js';
 import { closeAgents } from './agent.js';
 import { endIdle, summarized } from './sessions.js';
-import { deliver, press } from './notify.js';
+import { deliver, press, applyEdits } from './notify.js';
 import { command } from './commands.js';
-import { createProposal } from './proposals.js';
+import { createProposal, expire } from './proposals.js';
 import { fmt } from './time.js';
 import { Telegram } from './channels/telegram.js';
 import { Discord } from './channels/discord.js';
@@ -71,6 +71,7 @@ export class Daemon {
     if (!active) return;
     if (!c.paused) this.schedule(c);
     this.reminders(c);
+    expire(this.store);
     this.jobs();
     this.upgrades(c);
     await this.flush();
@@ -241,7 +242,7 @@ export class Daemon {
   // Single-flight: messages are never sent twice by overlapping flushes, and none queued meanwhile are missed.
   flush() {
     this.again = true;
-    return this.flushing ??= (async () => { while (this.again && !this.stopping) { this.again = false; if (this.active) await deliver(this.store, this.channels, { log: this.log }); } })()
+    return this.flushing ??= (async () => { while (this.again && !this.stopping) { this.again = false; if (this.active) { await deliver(this.store, this.channels, { log: this.log }); await applyEdits(this.store, this.channels, { log: this.log }); } } })()
       .catch(e => this.log(`deliver: ${e.stack}`)).finally(() => { this.flushing = null; });
   }
   async sync() {

@@ -1,5 +1,7 @@
 // Delivery rules (quiet hours, pause, limits) and what buttons do.
+import fs from 'node:fs';
 import path from 'node:path';
+import { readJSON } from './util.js';
 import { inQuietHours } from './time.js';
 import { overLimit } from './limits.js';
 import { TASK_OPEN } from './store.js';
@@ -63,6 +65,18 @@ export async function deliver(store, channels, { log = () => {}, now = () => new
   }
 }
 
+// Updates messages whose proposal was settled: by a tap, on the command line, or by a newer proposal.
+export async function applyEdits(store, channels, { log = () => {} } = {}) {
+  for (const f of store.list('edits').filter(f => f.endsWith('.json'))) {
+    const file = store.p('edits', f), n = store.notif(f.slice(0, -5)), { note } = readJSON(file);
+    const refs = (n?.refs ?? []).filter(r => r.msg), up = r => channels.find(c => c.name === r.channel && c.connected);
+    if (refs.some(r => !up(r) && channels.some(c => c.name === r.channel))) continue; // still connecting; next round
+    for (const r of refs) await up(r)?.edit(r, `${r.text}\n\n→ ${note}`).catch(e => log(`edit failed: ${e.message}`));
+    if (n?.sent && !n.answered) { n.closed = note; store.saveNotif(n); }
+    fs.rmSync(file, { force: true });
+  }
+}
+
 // Handles a tap. Returns a short note for the user. `say` feeds text back in as a user message.
 export async function press(store, channels, { channel, data }, { say, log = () => {} }) {
   const [, id, idx] = data?.split('|') ?? [], n = store.notif(id);
@@ -89,6 +103,7 @@ export async function press(store, channels, { channel, data }, { say, log = () 
   }
   n.answered = { label: b.label, at: new Date().toISOString() };
   store.saveNotif(n);
+  if (b.proposal) return note; // decide() queued the edit
   for (const r of n.refs) {
     const c = channels.find(c => c.name === r.channel);
     await c?.edit(r, `${r.text}\n\n→ ${note}`).catch(e => log(`edit failed: ${e.message}`));

@@ -7,7 +7,7 @@ import { runAgent, runProcess } from './agent.js';
 import { overLimit, usage } from './limits.js';
 import { TASK_OPEN, sha } from './store.js';
 import * as sessions from './sessions.js';
-import { createProposal } from './proposals.js';
+import { createProposal, withdraw } from './proposals.js';
 import { redact } from './secrets.js';
 
 const str = { type: 'string' }, bool = { type: 'boolean' };
@@ -22,7 +22,7 @@ export const SCHEMA = {
     replyImage: { type: 'string', description: 'Optional path of an image file to attach to the reply.' },
     replyButtons: BUTTONS,
     actions: { type: 'array', items: { type: 'object', required: ['type', 'why'], additionalProperties: false, properties: {
-      type: { type: 'string', enum: ['task_add', 'task_update', 'notify', 'note', 'propose'] }, why: str,
+      type: { type: 'string', enum: ['task_add', 'task_update', 'notify', 'note', 'propose', 'withdraw'] }, why: str, proposal: str,
       title: str, goal: str, task: str, due: str, remindAt: str, nagEvery: { type: 'number' }, notes: str, exact: bool,
       status: { type: 'string', enum: ['open', 'doing', 'done', 'dropped'] },
       text: str, image: str, buttons: BUTTONS,
@@ -159,6 +159,7 @@ function applyAction(store, a, { kind, meta, goal, chatChannel }) {
     case 'propose':
       if (!PROPOSABLE.includes(a.kind)) throw new Error(`can't propose "${a.kind}"`);
       return createProposal(store, { kind: a.kind, goal: a.goal || goal, content: a.content, key: a.key, value: a.value, why: a.why, channel: chatChannel }, m);
+    case 'withdraw': return withdraw(store, a.proposal, m);
     default: throw new Error(`unknown action ${a.type}`);
   }
 }

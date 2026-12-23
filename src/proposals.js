@@ -45,13 +45,54 @@ export function createProposal(store, { kind, goal, content, key, value, why, ch
   return store.lock(() => {
     const same = store.proposals().find(q => q.kind === p.kind && q.goal === p.goal && q.key === p.key && q.content === p.content && q.value === p.value);
     if (same) throw new Error(`already waiting for approval (${same.id})`);
+    const old = store.proposals().filter(q => replaces(p, q));
     const ev = store.event('proposal.new', { ...meta, why, proposal: p.id, kind, goal: p.goal, key: p.key });
     p.event = ev.id;
-    store.saveProposal(p);
-    store.addNotif({ kind: 'proposal', text: describe(store, p), proposal: p.id, goal: p.goal, channel, exact: !!channel, why,
+    for (const q of old) close(store, q, 'superseded', `Replaced by a newer version (${p.id}).`, { ...meta, cause: ev.id });
+    const n = store.addNotif({ kind: 'proposal', text: `${old.length ? 'Revised, replaces the earlier one. ' : ''}${describe(store, p)}`, proposal: p.id, goal: p.goal, channel, exact: !!channel, why,
       buttons: [{ label: 'Approve', do: 'approve', proposal: p.id }, { label: 'Reject', do: 'reject', proposal: p.id }] }, { ...meta, cause: ev.id });
+    p.notif = n.id;
+    store.saveProposal(p);
     return p;
   });
+}
+
+// A second proposal about the same goal, setting or upgrade is a revision. Actions and code changes
+// can be about different things, so those are only replaced when the agent withdraws one.
+function replaces(p, q) {
+  const kinds = ['goal_add', 'goal_edit'];
+  if (kinds.includes(p.kind)) return kinds.includes(q.kind) && q.goal === p.goal;
+  return p.kind === q.kind && (p.kind === 'upgrade' || (p.kind === 'config_set' && q.key === p.key));
+}
+
+// Settles a proposal and queues the edit that removes its buttons from the chat message.
+function close(store, p, status, note, meta) {
+  Object.assign(p, { status, decided: new Date().toISOString() });
+  store.saveProposal(p);
+  if (p.notif) store.write(`edits/${p.notif}.json`, { note });
+  return store.event(`proposal.${status}`, { ...meta, proposal: p.id, kind: p.kind, goal: p.goal, key: p.key, reason: ['approved', 'rejected'].includes(status) ? undefined : note, cause: meta.cause ?? p.event });
+}
+export function withdraw(store, id, meta) {
+  return store.lock(() => {
+    const p = store.proposal(id);
+    if (p.status !== 'pending') throw new Error(`${id} is already ${p.status}`);
+    if (p.kind === 'merge_change') throw new Error('finished code changes are for the user to reject');
+    close(store, p, 'withdrawn', 'Withdrawn.', meta);
+    return p;
+  });
+}
+
+// Why a pending proposal can no longer be applied, or null.
+function outdated(store, p) {
+  const exists = p.goal && store.goalIds().includes(p.goal);
+  if (p.kind === 'goal_add') return exists ? `Goal "${p.goal}" exists now.` : null;
+  if (p.kind === 'goal_edit') return !exists ? `Goal "${p.goal}" is gone.` : sha(store.goalText(p.goal)) !== p.base ? `"${p.goal}" changed since this was proposed.` : null;
+  if (p.kind === 'config_set') return JSON.stringify(getKey(store.config(), p.key) ?? null) === JSON.stringify(p.value) ? `${p.key} already has that value.` : null;
+  return null;
+}
+export function expire(store, meta = { actor: 'nag' }) {
+  if (!store.proposals().some(p => outdated(store, p))) return;
+  store.lock(() => { for (const p of store.proposals()) { const why = outdated(store, p); if (why) close(store, p, 'stale', `No longer needed: ${why}`, meta); } });
 }
 
 // Approved work that takes time becomes a job file, picked up by the active daemon.
@@ -60,17 +101,16 @@ export function decide(store, id, yes, meta) {
   return store.lock(() => {
     const p = store.proposal(id);
     if (p.status !== 'pending') return `Already ${p.status}.`;
-    const close = status => { p.status = status; p.decided = new Date().toISOString(); store.saveProposal(p);
-      return store.event(`proposal.${status}`, { ...meta, proposal: p.id, kind: p.kind, goal: p.goal, key: p.key, cause: meta.cause ?? p.event }); };
-    if (!yes) { close('rejected'); if (p.kind === 'merge_change') work({ type: 'discard_change' }); return 'Rejected.'; }
-    if (p.kind === 'goal_edit' && sha(store.goalText(p.goal)) !== p.base) { close('stale'); return `Not applied: "${p.goal}" changed since this was proposed.`; }
-    if (p.kind === 'goal_add' && store.goalIds().includes(p.goal)) { close('stale'); return `Not applied: "${p.goal}" exists now.`; }
-    const ev = close('approved'), m = { ...meta, cause: ev.id, why: p.why, proposal: p.id };
-    switch (p.kind) {
-      case 'goal_add': store.saveGoal(p.goal, p.content.trim() + '\n', m, { create: true }); return `Goal "${p.goal}" added.`;
-      case 'goal_edit': store.saveGoal(p.goal, p.content.trim() + '\n', m); return `Goal "${p.goal}" updated.`;
-      case 'config_set': store.setConfig(p.key, p.value, m); return `${p.key} is now ${JSON.stringify(p.value)}.`;
-      default: work({ type: p.kind, cause: ev.id }); return 'Approved, starting shortly.';
-    }
+    if (!yes) { close(store, p, 'rejected', 'Rejected.', meta); if (p.kind === 'merge_change') work({ type: 'discard_change' }); return 'Rejected.'; }
+    const why = outdated(store, p);
+    if (why) { close(store, p, 'stale', `Not applied: ${why}`, meta); return `Not applied: ${why}`; }
+    const note = { goal_add: `Goal "${p.goal}" added.`, goal_edit: `Goal "${p.goal}" updated.`, config_set: `${p.key} is now ${JSON.stringify(p.value)}.` }[p.kind] ?? 'Approved, starting shortly.';
+    const ev = close(store, p, 'approved', note, meta), m = { ...meta, cause: ev.id, why: p.why, proposal: p.id };
+    if (p.kind === 'goal_add') store.saveGoal(p.goal, p.content.trim() + '\n', m, { create: true });
+    else if (p.kind === 'goal_edit') store.saveGoal(p.goal, p.content.trim() + '\n', m);
+    else if (p.kind === 'config_set') store.setConfig(p.key, p.value, m);
+    else work({ type: p.kind, cause: ev.id });
+    expire(store, { actor: 'nag', cause: ev.id }); // others about the same thing
+    return note;
   });
 }
