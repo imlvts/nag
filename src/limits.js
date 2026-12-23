@@ -9,16 +9,17 @@ export function usage(store) {
   return {
     chatRunsPerDay: starts.filter(e => e.class === 'chat').length,
     autoRunsPerDay: starts.filter(e => e.class === 'auto').length,
+    mailRunsPerDay: starts.filter(e => e.class === 'mail').length,
     runsPerHour: starts.filter(e => e.ts >= hr).length,
     usdPerDay: Math.round(day.filter(e => e.type === 'run.end').reduce((s, e) => s + (e.cost ?? 0), 0) * 1e4) / 1e4,
     nagsPerDay: nags.length,
     nagsPerHour: nags.filter(e => e.ts >= hr).length,
   };
 }
-// kind: chat | auto | summary | nag. Returns null, or the reason it is not allowed right now.
+// kind: chat | auto | mail | summary | nag. Returns null, or the reason it is not allowed right now.
 export function overLimit(store, kind) {
   const u = usage(store), l = store.config().limits;
-  const keys = { chat: ['chatRunsPerDay', 'runsPerHour', 'usdPerDay'], auto: ['autoRunsPerDay', 'runsPerHour', 'usdPerDay'], summary: ['runsPerHour', 'usdPerDay'], nag: ['nagsPerDay', 'nagsPerHour'] }[kind];
+  const keys = { chat: ['chatRunsPerDay', 'runsPerHour', 'usdPerDay'], auto: ['autoRunsPerDay', 'runsPerHour', 'usdPerDay'], mail: ['mailRunsPerDay', 'runsPerHour', 'usdPerDay'], summary: ['runsPerHour', 'usdPerDay'], nag: ['nagsPerDay', 'nagsPerHour'] }[kind];
   const hit = keys.find(k => u[k] >= l[k]);
   return hit ? `limits.${hit} reached (${u[hit]}/${l[hit]})` : null;
 }

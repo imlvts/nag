@@ -19,6 +19,7 @@ export const DEFAULTS = {
   limits: { // rolling windows
     chatRunsPerDay: 80, autoRunsPerDay: 20, runsPerHour: 20, usdPerDay: 5,
     nagsPerDay: 10, nagsPerHour: 4,
+    mailRunsPerDay: 60, // new mail is sorted in batches, one run per batch
     rcOpen: 4, rcPerHour: 8, // claude --rc windows: open at once, started per hour
   },
   nag: { everyMinutes: 1440, maxRepeats: 5 },
@@ -31,6 +32,8 @@ export const DEFAULTS = {
   session: { idleMinutes: 60, maxTokens: 80000 },
   context: { messages: 30, events: 40, summaries: 10 },
   media: { maxMb: 10 },
+  // Accounts are in config.toml. query is a Gmail search that picks which inbox mail is looked at. rules are the user's own, in plain words.
+  mail: { everyMinutes: 5, query: '-category:promotions -category:social -category:forums', rules: [], keepDays: 14 },
   // `claude --rc` may be started from chat only in these repos ("~/path" or "name=~/path"), as windows of this tmux session.
   rc: { session: 'main', repos: [] },
 };
@@ -61,7 +64,7 @@ export function checkSetting(key, value) {
     if (!Array.isArray(value) || value.some(v => typeof v !== 'string')) throw new Error(`${key} must be a JSON list of strings`);
   } else if (typeof value !== typeof def) throw new Error(`${key} must be a ${typeof def}`);
   if (typeof value === 'number' && !(value >= 0)) throw new Error(`${key} must be >= 0`);
-  if (/^(sync\.everyMinutes|upgrade\.everyHours|nag\.everyMinutes)$/.test(key) && value < 1) throw new Error(`${key} must be >= 1`);
+  if (/^(sync\.everyMinutes|mail\.everyMinutes|upgrade\.everyHours|nag\.everyMinutes)$/.test(key) && value < 1) throw new Error(`${key} must be >= 1`);
   if (key === 'timezone' && !validTz(value)) throw new Error(`unknown time zone "${value}" (example: Europe/Berlin)`);
   if (key.endsWith('.cron')) parseCron(value);
   if (key.startsWith('quietHours.') && !/^([01]?\d|2[0-3]):[0-5]\d$/.test(value)) throw new Error(`${key} must be HH:MM`);

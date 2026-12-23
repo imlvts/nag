@@ -47,7 +47,7 @@ export const taskButtons = task => [
   { label: 'Done', do: 'done', task }, { label: 'In 1h', do: 'snooze', minutes: 60, task },
   { label: 'Tomorrow', do: 'snooze', minutes: 1440, task }, { label: 'Drop', do: 'drop', task }];
 
-const block = (name, body) => `<data name="${name}">\n${String(body).replaceAll('</data', '<\\/data') || '(none)'}\n</data>`;
+export const block = (name, body) => `<data name="${name}">\n${String(body).replaceAll('</data', '<\\/data') || '(none)'}\n</data>`;
 
 async function contextOutput(store, goal) {
   const out = [];
@@ -63,15 +63,15 @@ function conversation(evs, tz) {
     const at = fmt(e.ts, tz);
     if (e.type === 'msg.in') return `[${at}] user: ${truncate(e.text, 1500)}${e.quote ? ` (replying to: "${truncate(e.quote, 200)}")` : ''}${e.images?.length ? ` [images: ${e.images.join(', ')}]` : ''}`;
     if (e.type === 'button') return `[${at}] user pressed "${e.label}" on ${e.notif}`;
-    return `[${at}] nag (${e.kind} ${e.notif}${e.task ? `, ${e.task}` : ''}): ${truncate(e.text, 1000)}`;
+    return `[${at}] nag (${e.kind} ${e.notif}${e.task ? `, ${e.task}` : ''}${e.mail ? `, mail ${e.mail}` : ''}): ${truncate(e.text, 1000)}`;
   }).join('\n');
 }
 const isTalk = e => e.type === 'msg.in' || e.type === 'button' || (e.type === 'notify.sent' && e.kind !== 'system');
-const isLog = e => !/^(msg\.in|notify\.|sync|run\.start|daemon|conversation\.)/.test(e.type);
+const isLog = e => !/^(msg\.in|notify\.|sync|run\.start|daemon|conversation\.|mail\.)/.test(e.type);
 const logLines = (evs, tz) => evs.map(e => `${fmt(e.ts, tz)} ${e.type} ${e.task ?? e.goal ?? e.key ?? ''} ${truncate(e.title ?? e.summary ?? e.error ?? '', 160)}${e.why ? ` | why: ${truncate(e.why, 160)}` : ''}`).join('\n');
 
 // Slow-changing state, by section, so a resumed session is only sent the parts that changed.
-async function stateSections(store, { kind, goal }) {
+export async function stateSections(store, { kind, goal }) {
   const tz = store.config().timezone, out = {};
   const goals = store.goals(), focus = goal ? goals.filter(g => g.id === goal) : goals.filter(g => g.status === 'active');
   const mine = store.readText('instructions.md').trim();

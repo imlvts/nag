@@ -53,7 +53,7 @@ export async function deliver(store, channels, { log = () => {}, now = () => new
     }
     if (n.refs.length) {
       n.sent = new Date().toISOString(); store.saveNotif(n);
-      store.event('notify.sent', { notif: n.id, kind: n.kind, via: n.refs.map(r => r.channel).join(','), text: n.text, image: n.image, task: n.task, goal: n.goal, run: n.run, exact: n.exact || undefined, cause: n.event, error: errors.join('; ') || undefined });
+      store.event('notify.sent', { notif: n.id, kind: n.kind, via: n.refs.map(r => r.channel).join(','), text: n.text, image: n.image, task: n.task, goal: n.goal, mail: n.mail, run: n.run, exact: n.exact || undefined, cause: n.event, error: errors.join('; ') || undefined });
     } else {
       n.attempts++;
       n.nextTry = new Date(+now() + Math.min(3600, 15 * 2 ** n.attempts) * 1000).toISOString();

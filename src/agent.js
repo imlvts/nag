@@ -94,6 +94,7 @@ export function claudeArgs(o) {
   if (o.resume) a.push('--resume', o.resume); else if (!o.keep) a.push('--no-session-persistence');
   const tools = o.tools ?? [];
   const names = o.code ? ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash'] : [...new Set(['Read', 'Grep', 'Glob', ...tools.filter(t => !t.startsWith('mcp__')).map(builtin)])];
+  if (o.noTools) names.length = 0;
   a.push('--permission-mode', o.code ? 'acceptEdits' : 'dontAsk', '--tools', names.join(','), o.code ? '--append-system-prompt' : '--system-prompt', o.system);
   if (!hasMcp(tools)) a.push('--strict-mcp-config'); // connectors load only for goals that were granted some
   if (o.schema) a.push('--json-schema', JSON.stringify(o.schema));

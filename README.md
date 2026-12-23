@@ -50,6 +50,28 @@ A revised proposal replaces the earlier one, and proposals overtaken by events c
 
 While you're chatting, nag keeps one `claude` or `codex` process open and talks to it over JSON lines (`claude --input-format stream-json`, `codex app-server`), sending only your message and what changed since the last turn. After `session.idleMinutes` (60) of silence, or once it passes `session.maxTokens`, the conversation ends: a short summary is saved to the log and the next message starts fresh with recent messages and the last 10 summaries. See them with `nag log --type conversation.summary`. Sessions stay on one machine; after a restart nag resumes them by id, and if one is lost it rebuilds the context from nag-db. `session.idleMinutes 0` turns this off.
 
+## Email
+
+nag can watch any number of Gmail inboxes and tell you about mail that needs you. For each account, turn on 2-Step Verification, make an [app password](https://myaccount.google.com/apppasswords), then:
+
+```bash
+nag mail add personal you@gmail.com
+```
+
+That stores this in `~/.config/nag/config.toml` (you can also write it yourself):
+
+```toml
+[gmail.personal]
+USER="you@gmail.com"
+APP_PASSWORD="xxxx xxxx xxxx xxxx"
+```
+
+New mail is collected every `mail.everyMinutes` and sorted in one batch: tell you, make a task, or ignore. `nag why g-...` says why. Tell nag in chat how to treat mail and it proposes a rule for `mail.rules`. `mail.query` is a Gmail search that decides what is looked at at all; by default it skips promotions, social and forums.
+
+- **Read-only.** Mailboxes are opened read-only, so nothing is marked, moved, deleted or sent. An app password itself allows full access, so treat it like the account's password.
+- **Strangers write email.** The agent that reads it has no tools, and can only suggest a message or a task. It can't touch goals, settings or other tasks. Links from mail are never passed on; you get a link to the mail in Gmail instead.
+- **What is stored.** Sender and subject go into nag-db. The text stays on this machine in `.nag/mail/` for `mail.keepDays` days, though what nag writes to you about a mail is logged like any message. The text is sent to claude or codex to be sorted.
+
 ## Coding sessions
 
 `/rc <repo>` in chat (or just asking) starts `claude --rc` in a new window of your tmux session and sends you its remote-control link. It works only in repos you list, one session per repo, and only when you ask:

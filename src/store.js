@@ -161,11 +161,11 @@ export class Store {
   }
 
   // --- notifications: every outgoing message, so each one can explain itself
-  addNotif({ kind = 'nag', text, image, buttons = [], task, goal, exact = false, channel, notBefore, proposal, why }, meta) {
+  addNotif({ kind = 'nag', text, image, buttons = [], task, goal, exact = false, channel, notBefore, proposal, mail, why }, meta) {
     const n = { id: newId('n', 7), kind, text, image: image ?? null, buttons, task: task ?? null, goal: goal ?? null, exact, channel: channel ?? null,
-      proposal: proposal ?? null, notBefore: notBefore ?? null, why: why ?? null, run: meta.run ?? null, created: new Date().toISOString(), refs: [], attempts: 0 };
+      proposal: proposal ?? null, mail: mail ?? undefined, notBefore: notBefore ?? null, why: why ?? null, run: meta.run ?? null, created: new Date().toISOString(), refs: [], attempts: 0 };
     return this.lock(() => {
-      const ev = this.event('notify.queue', { ...meta, notif: n.id, kind, text, image, task, goal, why });
+      const ev = this.event('notify.queue', { ...meta, notif: n.id, kind, text, image, task, goal, mail, why });
       n.event = ev.id;
       this.write(`outbox/${n.id}.json`, n);
       return n;

@@ -9,6 +9,8 @@ const label = e => ({
   'reminder.fire': `reminder time for "${e.title}" came (time #${e.count})`,
   'run.start': `${e.provider} ran: ${e.kind}${e.goal ? ` ${e.goal}` : ''} (${e.run})`,
   'conversation.summary': `conversation on ${e.via} summarized: "${truncate(e.text || 'nothing worth keeping', 200)}"`,
+  'mail.in': `mail to ${e.account}: ${e.title}`,
+  'mail.sorted': `mail ${e.mail} sorted: ${e.decision}`,
   'rc.launch': `claude --rc started in ${e.repo}`,
   'task.add': `task added: "${e.title}" by ${e.actor}`,
   'goal.add': `goal "${e.goal}" added by ${e.actor}`,
@@ -26,6 +28,7 @@ export function explain(store, id) {
   else if (/^t-/.test(id)) evs = all.filter(e => e.task === id && e.type.startsWith('task.'));
   else if (/^n-/.test(id)) evs = all.filter(e => e.notif === id && e.type === 'notify.queue');
   else if (/^p-/.test(id)) evs = all.filter(e => e.proposal === id && e.type.startsWith('proposal.'));
+  else if (/^g-/.test(id)) evs = all.filter(e => e.mail === id && e.type.startsWith('mail.'));
   else if (/^r-/.test(id)) evs = all.filter(e => e.run === id && e.type === 'run.start');
   else evs = all.filter(e => e.goal === id && e.type.startsWith('goal.'));
   if (!evs.length) return `Nothing in the log about "${id}".`;

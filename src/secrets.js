@@ -9,38 +9,54 @@ export const SECRET_NAMES = ['telegram', 'discord'];
 export const secretsFile = FILE;
 
 const SECTION = /^\s*\[\s*([\w.-]+)\s*\]\s*(?:#.*)?$/;
-const TOKEN = /^\s*AUTH_TOKEN\s*=\s*(?:"([^"]*)"|'([^']*)')\s*(?:#.*)?$/;
+const PAIR = /^\s*([A-Z_]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|(\d+))\s*(?:#.*)?$/;
 const readLines = () => { try { return fs.readFileSync(FILE, 'utf8').split(/\r?\n/); } catch (e) { if (e.code === 'ENOENT') return []; throw e; } };
-
-export function getSecret(name) {
-  const env = process.env[`NAG_${name.toUpperCase()}_TOKEN`];
-  if (env) return env;
-  let section = '';
+// { "telegram": { AUTH_TOKEN }, "gmail.work": { USER, APP_PASSWORD } }
+function readAll() {
+  const out = {}; let section = '';
   for (const line of readLines()) {
-    const s = SECTION.exec(line), t = TOKEN.exec(line);
-    if (s) section = s[1];
-    else if (t && section === name) return (t[1] ?? t[2]).trim() || null;
+    const s = SECTION.exec(line), p = PAIR.exec(line);
+    if (s) section = s[1]; else if (p) (out[section] ??= {})[p[1]] = (p[2] ?? p[3] ?? p[4]).trim();
   }
-  return null;
+  return out;
 }
-// Rewrites only the one AUTH_TOKEN line; comments and other settings in the file stay.
-export function setSecret(name, value) {
-  if (!SECRET_NAMES.includes(name)) throw new Error(`unknown secret "${name}" (${SECRET_NAMES.join(', ')})`);
-  if (/["\\\s]/.test(value ?? '')) throw new Error('that does not look like a token');
-  const lines = readLines(), entry = `AUTH_TOKEN="${value ?? ''}"`;
-  let section = '', header = -1, at = -1;
-  lines.forEach((l, i) => { const s = SECTION.exec(l); if (s) { section = s[1]; if (section === name) header = i; } else if (section === name && /^\s*AUTH_TOKEN\s*=/.test(l)) at = i; });
-  if (at >= 0) lines[at] = entry;
-  else if (header >= 0) lines.splice(header + 1, 0, entry);
-  else lines.push(`[${name}]`, entry);
+// Rewrites only the given lines; comments and other settings in the file stay.
+function writeKeys(name, values) {
+  const lines = readLines();
+  for (const [key, value] of Object.entries(values)) {
+    if (/["\\\n\r]/.test(value ?? '')) throw new Error('that value cannot be stored');
+    const entry = `${key}="${value ?? ''}"`;
+    let section = '', header = -1, at = -1;
+    lines.forEach((l, i) => { const s = SECTION.exec(l); if (s) { section = s[1]; if (section === name) header = i; } else if (section === name && l.trim().split(/\s*=/)[0] === key) at = i; });
+    if (at >= 0) lines[at] = entry;
+    else if (header >= 0) lines.splice(header + 1, 0, entry);
+    else lines.push(`[${name}]`, entry);
+  }
   fs.mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
   writeFileAtomic(FILE, lines.join('\n').replace(/\n*$/, '\n'), 0o600);
 }
+
+export const getSecret = name => process.env[`NAG_${name.toUpperCase()}_TOKEN`] || readAll()[name]?.AUTH_TOKEN || null;
+export function setSecret(name, value) {
+  if (!SECRET_NAMES.includes(name)) throw new Error(`unknown secret "${name}" (${SECRET_NAMES.join(', ')})`);
+  if (/["\\\s]/.test(value ?? '')) throw new Error('that does not look like a token');
+  writeKeys(name, { AUTH_TOKEN: value });
+}
+
+// [gmail.<name>] USER="you@gmail.com" APP_PASSWORD="xxxx xxxx xxxx xxxx"   (HOST and PORT for another IMAP server)
+export function mailAccounts() {
+  return Object.entries(readAll()).filter(([k]) => /^gmail(\.|$)/.test(k)).map(([k, v]) => ({ name: k.slice(6) || 'gmail', user: v.USER, pass: v.APP_PASSWORD?.replace(/\s/g, ''),
+    host: v.HOST || 'imap.gmail.com', port: Number(v.PORT || 993), gmail: !v.HOST })).filter(a => a.user && a.pass);
+}
+export function setMailAccount(name, user, pass) {
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(name ?? '')) throw new Error('account name must be lowercase letters, digits and dashes');
+  if (!/^\S+@\S+$/.test(user ?? '')) throw new Error('that is not an email address');
+  writeKeys(`gmail.${name}`, { USER: user, APP_PASSWORD: pass });
+}
 export function redact(text) {
-  for (const n of SECRET_NAMES) {
-    const v = getSecret(n);
-    if (v && v.length >= 8) text = text.split(v).join('[redacted]');
-  }
+  const all = SECRET_NAMES.map(getSecret);
+  for (const a of mailAccounts()) all.push(a.pass, a.pass.replace(/(.{4})(?=.)/g, '$1 ')); // Google shows them in groups of four
+  for (const v of all) if (v && v.length >= 8) text = text.split(v).join('[redacted]');
   return text;
 }
 // Environment for agents and context commands.

@@ -9,6 +9,8 @@ import { think, chat, summarize, taskButtons } from './brain.js';
 import { closeAgents } from './agent.js';
 import { endIdle, summarized } from './sessions.js';
 import { deliver, press, applyEdits } from './notify.js';
+import { mailAccounts } from './secrets.js';
+import { poll, queued, triage, cleanup } from './mail.js';
 import { command } from './commands.js';
 import { launchRc, rcText, repos } from './rc.js';
 import { createProposal, expire } from './proposals.js';
@@ -70,7 +72,7 @@ export class Daemon {
     await this.connect(active ? c : null);
     if (!c.paused) this.summaries(); // also on standby: sessions are per machine
     if (!active) return;
-    if (!c.paused) this.schedule(c);
+    if (!c.paused) { this.schedule(c); this.mail(c); }
     this.reminders(c);
     expire(this.store);
     this.jobs();
@@ -144,6 +146,25 @@ export class Daemon {
     }
   }
 
+  mail(c) {
+    const accounts = mailAccounts();
+    if (this.mailing || !accounts.length || Date.now() - (this.lastMail ?? 0) < c.mail.everyMinutes * 60_000) return;
+    this.lastMail = Date.now(); this.mailRetry ??= new Map();
+    this.mailing = (async () => {
+      cleanup(this.store);
+      await Promise.all(accounts.filter(a => Date.now() >= (this.mailRetry.get(a.name) ?? 0)).map(async a => {
+        try { const n = await poll(this.store, a); if (n) this.log(`mail ${a.name}: ${n} new`); this.mailRetry.delete(a.name); }
+        catch (e) {
+          this.log(`mail ${a.name}: ${e.message}`);
+          if (e.auth) { this.mailRetry.set(a.name, Date.now() + 3600_000); this.trouble(`I can't read mail for "${a.name}": the login was refused. Check its app password with: nag mail`); }
+        }
+      }));
+      if (queued(this.store).length) await this.background(async () => {
+        const r = await triage(this.store, { log: this.log });
+        if (r.gaveUp) this.trouble(`I could not sort ${r.gaveUp} mails, so look at your inbox yourself: ${r.error}`);
+      });
+    })().catch(e => this.log(`mail: ${e.stack}`)).finally(() => { this.mailing = null; });
+  }
   summaries() {
     if (this.summarizing || Date.now() < (this.summaryRetry ?? 0)) return;
     const [conv] = endIdle(this.store); // one per tick
