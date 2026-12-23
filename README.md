@@ -55,15 +55,20 @@ While you're chatting, nag keeps one `claude` or `codex` process open and talks 
 nag can watch any number of Gmail inboxes and tell you about mail that needs you. For each account, turn on 2-Step Verification, make an [app password](https://myaccount.google.com/apppasswords), then:
 
 ```bash
-nag mail add personal you@gmail.com
+nag mail add you@gmail.com
 ```
 
 That stores this in `~/.config/nag/config.toml` (you can also write it yourself):
 
 ```toml
-[gmail.personal]
-USER="you@gmail.com"
-APP_PASSWORD="xxxx xxxx xxxx xxxx"
+[[gmail]]
+ADDRESS="you@gmail.com"
+PASSWORD="xxxx xxxx xxxx xxxx"
+
+[[gmail]]
+ADDRESS="you@work.example"
+PASSWORD="xxxx xxxx xxxx xxxx"
+NAME="work"
 ```
 
 New mail is collected every `mail.everyMinutes` and sorted in one batch: tell you, make a task, or ignore. `nag why g-...` says why. Tell nag in chat how to treat mail and it proposes a rule for `mail.rules`. `mail.query` is a Gmail search that decides what is looked at at all; by default it skips promotions, social and forums.

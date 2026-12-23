@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import net from 'node:net';
 import readline from 'node:readline';
 import { newStore, answer, calls, until } from './helpers.js';
 const { poll, queued, triage, cleanup, htmlToText, noLinks, testLogin } = await import('../src/mail.js');
-const { mailAccounts, setMailAccount, setSecret, getSecret, secretsFile } = await import('../src/secrets.js');
+const { mailAccounts, addMailAccount, setSecret, getSecret, secretsFile } = await import('../src/secrets.js');
 const { formatGoal } = await import('../src/goalfile.js');
 const { explain } = await import('../src/explain.js');
 const { Daemon } = await import('../src/daemon.js');
@@ -77,9 +78,11 @@ test('mail over the limit waits; old text is deleted', async t => {
 
 test('accounts come from config.toml; one bad login does not stop the others', async t => {
   const g = await fakeGmail(); t.after(() => { g.close(); fs.rmSync(secretsFile, { force: true }); }); const port = g.account('x').port;
-  setSecret('discord', 'tok-123456'); setMailAccount('good', 'a@gmail.com', 'goodpass'); setMailAccount('bad', 'b@gmail.com', 'wrong pass word');
-  fs.appendFileSync(secretsFile, '\n'); fs.writeFileSync(secretsFile, fs.readFileSync(secretsFile, 'utf8').replace(/^(USER=.*)$/gm, `$1\nHOST='127.0.0.1'\nPORT=${port}`));
-  assert.deepEqual(mailAccounts().map(a => [a.name, a.pass, a.port]), [['good', 'goodpass', port], ['bad', 'wrongpassword', port]]); assert.equal(getSecret('discord'), 'tok-123456'); setSecret('discord', null);
+  const at = `HOST='127.0.0.1'\nPORT=${port}\n`;
+  fs.mkdirSync(path.dirname(secretsFile), { recursive: true }); fs.writeFileSync(secretsFile, `[[gmail]]\nADDRESS="same@gmail.com"\nPASSWORD="good pass"\n${at}\n[discord]\nAUTH_TOKEN="old-123456"\n\n[[gmail]]\nADDRESS="same@work.org"\nPASSWORD="wrong pass word"\n${at}\n[[gmail]]\nADDRESS="unfinished@x.org"\n`);
+  setSecret('discord', 'tok-123456'); addMailAccount('c@gmail.com', 'cccc', 'third'); assert.throws(() => addMailAccount('c@gmail.com', 'x'), /already/);
+  assert.deepEqual(mailAccounts().map(a => [a.name, a.pass, a.host]), [['same', 'goodpass', '127.0.0.1'], ['same@work.org', 'wrongpassword', '127.0.0.1'], ['third', 'cccc', 'imap.gmail.com']]);
+  assert.equal(getSecret('discord'), 'tok-123456'); fs.writeFileSync(secretsFile, fs.readFileSync(secretsFile, 'utf8').split('[[gmail]]\nADDRESS="c@')[0]);
   await assert.rejects(testLogin(mailAccounts()[1]), /login refused/);
   const s = newStore(), d = new Daemon(s, { log: () => {} }); d.mail(s.config()); await d.mailing; g.add({ subject: 'x' }); s.event('msg.in', { text: 'my password is wrongpassword or wron gpas swor d' });
   answer({ items: [] }); d.lastMail = 0; d.mail(s.config()); await d.mailing;

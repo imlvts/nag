@@ -20,7 +20,7 @@ const HELP = `nag - keeps track of your goals and nags you
 
 setup      nag init [--tz Europe/Berlin] [--clone <git-url>]   create or clone nag-db
            nag secret set telegram|discord                    store a bot token (prompted or stdin)
-           nag mail add <name> <address>                      watch a Gmail inbox (asks for an app password)
+           nag mail add <address> [name]                      watch a Gmail inbox (asks for an app password)
            nag mail                                           test every mail account
            nag install [--service]                            link the command and skill; optionally run at login
            nag doctor                                         check everything
@@ -101,7 +101,7 @@ export async function main(argv) {
     return console.log(`saved to ${secretsFile} (outside git)`);
   }
   if (cmd === 'mail') {
-    const { mailAccounts, setMailAccount } = await import('./secrets.js'), { testLogin } = await import('./mail.js');
+    const { mailAccounts, addMailAccount } = await import('./secrets.js'), { testLogin } = await import('./mail.js');
     if (a[0] === 'add') {
       userOnly('Adding a mailbox');
       let pass;
@@ -109,15 +109,15 @@ export async function main(argv) {
         const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
         process.stdout.write('Make one at https://myaccount.google.com/apppasswords\n');
         spawnSync('stty', ['-echo'], { stdio: 'inherit' });
-        try { pass = await rl.question(`App password for ${a[2]}: `); } finally { spawnSync('stty', ['echo'], { stdio: 'inherit' }); rl.close(); console.log(); }
+        try { pass = await rl.question(`App password for ${a[1]}: `); } finally { spawnSync('stty', ['echo'], { stdio: 'inherit' }); rl.close(); console.log(); }
       } else pass = stdin();
       pass = pass.replace(/\s/g, '');
-      const seen = await testLogin({ name: a[1], user: a[2], pass, host: 'imap.gmail.com', port: 993, gmail: true });
-      setMailAccount(a[1], a[2], pass);
+      const seen = await testLogin({ user: a[1], pass, host: 'imap.gmail.com', port: 993, gmail: true });
+      addMailAccount(a[1], pass, a[2]);
       return console.log(`${a[1]}: login works (${seen} mails in the inbox). Only mail that arrives from now on is looked at.`);
     }
     const all = mailAccounts();
-    if (!all.length) return console.log('no mail accounts yet: nag mail add personal you@gmail.com');
+    if (!all.length) return console.log('no mail accounts yet: nag mail add you@gmail.com');
     for (const x of all) try { console.log(`ok  ${x.name} (${x.user}): ${await testLogin(x)} mails in the inbox`); } catch (err) { console.log(`XX  ${x.name} (${x.user}): ${err.message}`); process.exitCode = 1; }
     return;
   }

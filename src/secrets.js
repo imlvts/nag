@@ -9,14 +9,17 @@ export const SECRET_NAMES = ['telegram', 'discord'];
 export const secretsFile = FILE;
 
 const SECTION = /^\s*\[\s*([\w.-]+)\s*\]\s*(?:#.*)?$/;
+const BLOCK = /^\s*\[\[\s*([\w.-]+)\s*\]\]\s*(?:#.*)?$/;
 const PAIR = /^\s*([A-Z_]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|(\d+))\s*(?:#.*)?$/;
 const readLines = () => { try { return fs.readFileSync(FILE, 'utf8').split(/\r?\n/); } catch (e) { if (e.code === 'ENOENT') return []; throw e; } };
-// { "telegram": { AUTH_TOKEN }, "gmail.work": { USER, APP_PASSWORD } }
+// Sections become objects, repeated [[blocks]] become lists: { telegram: { AUTH_TOKEN }, gmail: [{ ADDRESS, PASSWORD }] }
 function readAll() {
-  const out = {}; let section = '';
+  const out = {}; let cur = {};
   for (const line of readLines()) {
-    const s = SECTION.exec(line), p = PAIR.exec(line);
-    if (s) section = s[1]; else if (p) (out[section] ??= {})[p[1]] = (p[2] ?? p[3] ?? p[4]).trim();
+    const s = SECTION.exec(line), b = BLOCK.exec(line), p = PAIR.exec(line);
+    if (b) { if (!Array.isArray(out[b[1]])) out[b[1]] = []; out[b[1]].push(cur = {}); }
+    else if (s) cur = out[s[1]] = {};
+    else if (p) cur[p[1]] = (p[2] ?? p[3] ?? p[4]).trim();
   }
   return out;
 }
@@ -27,7 +30,7 @@ function writeKeys(name, values) {
     if (/["\\\n\r]/.test(value ?? '')) throw new Error('that value cannot be stored');
     const entry = `${key}="${value ?? ''}"`;
     let section = '', header = -1, at = -1;
-    lines.forEach((l, i) => { const s = SECTION.exec(l); if (s) { section = s[1]; if (section === name) header = i; } else if (section === name && l.trim().split(/\s*=/)[0] === key) at = i; });
+    lines.forEach((l, i) => { const s = SECTION.exec(l) ?? BLOCK.exec(l); if (s) { section = s[1]; if (section === name) header = i; } else if (section === name && l.trim().split(/\s*=/)[0] === key) at = i; });
     if (at >= 0) lines[at] = entry;
     else if (header >= 0) lines.splice(header + 1, 0, entry);
     else lines.push(`[${name}]`, entry);
@@ -43,15 +46,24 @@ export function setSecret(name, value) {
   writeKeys(name, { AUTH_TOKEN: value });
 }
 
-// [gmail.<name>] USER="you@gmail.com" APP_PASSWORD="xxxx xxxx xxxx xxxx"   (HOST and PORT for another IMAP server)
+// One [[gmail]] block per account: ADDRESS="you@gmail.com" PASSWORD="xxxx xxxx xxxx xxxx"
+// Optional: NAME (shown in messages; default is the part before the @), HOST and PORT for another IMAP server.
 export function mailAccounts() {
-  return Object.entries(readAll()).filter(([k]) => /^gmail(\.|$)/.test(k)).map(([k, v]) => ({ name: k.slice(6) || 'gmail', user: v.USER, pass: v.APP_PASSWORD?.replace(/\s/g, ''),
-    host: v.HOST || 'imap.gmail.com', port: Number(v.PORT || 993), gmail: !v.HOST })).filter(a => a.user && a.pass);
+  const used = new Set();
+  return [].concat(readAll().gmail ?? []).filter(v => v.ADDRESS && v.PASSWORD).map(v => {
+    let name = v.NAME || v.ADDRESS.split('@')[0];
+    if (used.has(name)) name = v.ADDRESS; // same local part at two domains
+    used.add(name);
+    return { name, user: v.ADDRESS, pass: v.PASSWORD.replace(/\s/g, ''), host: v.HOST || 'imap.gmail.com', port: Number(v.PORT || 993), gmail: !v.HOST };
+  });
 }
-export function setMailAccount(name, user, pass) {
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(name ?? '')) throw new Error('account name must be lowercase letters, digits and dashes');
-  if (!/^\S+@\S+$/.test(user ?? '')) throw new Error('that is not an email address');
-  writeKeys(`gmail.${name}`, { USER: user, APP_PASSWORD: pass });
+export function addMailAccount(address, password, name) {
+  if (!/^[^\s"\\@]+@[^\s"\\@]+$/.test(address ?? '')) throw new Error('that is not an email address');
+  if (/["\\\n\r]/.test(password + (name ?? ''))) throw new Error('that value cannot be stored');
+  if (mailAccounts().some(a => a.user === address)) throw new Error(`${address} is already in ${FILE}; edit it there`);
+  const old = readLines().join('\n').trimEnd();
+  fs.mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
+  writeFileAtomic(FILE, `${old}${old ? '\n\n' : ''}[[gmail]]\nADDRESS="${address}"\nPASSWORD="${password}"\n${name ? `NAME="${name}"\n` : ''}`, 0o600);
 }
 export function redact(text) {
   const all = SECRET_NAMES.map(getSecret);

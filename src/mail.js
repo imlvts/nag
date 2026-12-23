@@ -76,8 +76,8 @@ async function bodyText(c, uid, structure) {
 export async function poll(store, a) {
   const c = await connect(a), cfg = store.config().mail;
   try {
-    const box = await c.mailboxOpen('INBOX', { readOnly: true }), validity = String(box.uidValidity), cur = store.state().mail?.[a.name];
-    const mark = lastUid => store.updateState(s => { (s.mail ??= {})[a.name] = { uidValidity: validity, lastUid }; });
+    const box = await c.mailboxOpen('INBOX', { readOnly: true }), validity = String(box.uidValidity), cur = store.state().mail?.[a.user];
+    const mark = lastUid => store.updateState(s => { (s.mail ??= {})[a.user] = { uidValidity: validity, lastUid }; });
     // First contact, or the server renumbered everything: start from now instead of digging through old mail.
     if (cur?.uidValidity !== validity) { mark(box.uidNext - 1); return 0; }
     if (box.uidNext - 1 <= cur.lastUid) return 0;
