@@ -33,6 +33,7 @@ export const DEFAULTS = {
   session: { idleMinutes: 60, maxTokens: 80000 },
   context: { messages: 30, events: 40, summaries: 10 },
   media: { maxMb: 10 },
+  watch: { grok: true }, // also ask grok, at the same time, when it is signed in for nag
   // Accounts are in config.toml. query is a Gmail search that picks which inbox mail is looked at. rules are the user's own, in plain words.
   mail: { everyMinutes: 5, query: '-category:promotions -category:social -category:forums', rules: [], keepDays: 14 },
   // `claude --rc` may be started from chat only in these repos ("~/path" or "name=~/path"), as windows of this tmux session.

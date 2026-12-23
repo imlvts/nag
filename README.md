@@ -54,6 +54,14 @@ While you're chatting, nag keeps one `claude` or `codex` process open and talks 
 
 Ask in chat for things like "tell me when a new Zig release is out" or "check weekly for cheap flights to Lisbon in May". nag looks right away, then on the schedule, and messages you only about what is new, with the source. What it has already told you is remembered in `watches/`. "Not useful" on a finding makes it narrow the search; "Stop watching" ends it. Also: `/watches`, `/check w-...`, `nag watch`.
 
+If grok is installed and signed in for nag, every lookup asks Claude (or Codex) and grok at the same time and merges what they find; each finding says who found it. One failing doesn't stop the other. Turn grok off with `nag config set watch.grok false`. It needs `bwrap` and its own login, kept apart from your normal grok:
+
+```bash
+mkdir -p ~/.config/nag/grok && GROK_HOME=~/.config/nag/grok grok login --device-code
+```
+
+grok runs in a sandbox that contains an empty folder and that login, not your home folder. The cost grok reports counts toward `limits.usdPerDay` like any other run.
+
 The agent that reads the web sees only the watch's own text, never your goals, tasks, mail or files, so a hostile page has nothing private to leak. Up to `limits.watches` (15) and `limits.watchRunsPerDay` (20), at most hourly each.
 
 ## Email

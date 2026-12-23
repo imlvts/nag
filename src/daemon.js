@@ -120,6 +120,11 @@ export class Daemon {
       this.queued.delete(key);
       const r = await runWatch(this.store, id, { cause, via, log: this.log });
       if (!r.ok) this.trouble(`Could not look up "${watches(this.store, { all: true }).find(w => w.id === id)?.title ?? id}": ${r.error}`, r.event ?? cause);
+      // One of the two still answered, so this is only worth a word when it goes on.
+      for (const [k, x] of Object.entries(r.engines ?? {})) {
+        this.engineFails ??= {}; this.engineFails[k] = x.ok ? 0 : (this.engineFails[k] ?? 0) + 1;
+        if (r.ok && this.engineFails[k] === 3) this.trouble(`${k} has failed at the last 3 web lookups, so I only used the other one: ${x.error}`, r.event);
+      }
     });
   }
   mark(key, at) { this.store.updateState(s => { (s.lastCheck ??= {})[key] = at.toISOString(); }); }

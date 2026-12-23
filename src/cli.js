@@ -1,3 +1,4 @@
+import { grokMissing, grokVersion } from './grok.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -189,7 +190,7 @@ export async function main(argv) {
       if (nested) fail('use a watch action');
       if (sub === 'run') {
         const r = await runWatch(store, id, { via: 'cli', log: m => console.error(m) }); if (!r.ok) fail(r.error);
-        console.log(r.output.summary); for (const f of r.fresh) console.log(`\n${f.title}\n${f.text}\n${f.url}`); return changed();
+        console.log(r.summary); for (const f of r.fresh) console.log(`\n${f.title}\n${f.text}\n${f.url}\nfound by ${f.by.join(' and ')}`); return changed();
       }
       const w = sub === 'add' ? setWatch(store, null, { ...opt, query: a.slice(1).join(' ') }, meta) : sub === 'edit' ? setWatch(store, watch(store, id).id, { ...opt, query: o.body }, meta)
         : setWatch(store, watch(store, id).id, { status: { pause: 'paused', resume: 'active', stop: 'stopped' }[sub] ?? fail('usage: nag watch add|edit|pause|resume|stop|run') }, meta);
@@ -308,6 +309,7 @@ async function doctor(store) {
   row(store.initialized, 'nag-db', store.initialized ? store.root : `${store.root} not set up; run: nag init`);
   const c = store.config();
   for (const b of ['claude', 'codex']) { const r = spawnSync(b, ['--version'], { encoding: 'utf8' }); row(r.status === 0 ? true : c.agent.provider === b ? false : null, b + (c.agent.provider === b ? ' (in use)' : ''), r.status === 0 ? r.stdout.trim() : 'not found'); }
+  const gm = grokMissing(); row(gm ? null : true, 'grok (web lookups)', gm ?? (c.watch.grok ? grokVersion() : 'signed in, but watch.grok is off'));
   for (const n of SECRET_NAMES) row(getSecret(n) ? !!c[n].owner : null, n, getSecret(n) ? c[n].owner ? `token set, owner ${c[n].owner}` : `token set, but ${n}.owner is not; message the bot and it tells you what to run` : `no token (nag secret set ${n})`);
   if (!SECRET_NAMES.some(getSecret)) row(false, 'chat', 'no bot token, so nag cannot reach you');
   if (store.initialized) {
