@@ -44,6 +44,10 @@ task reminders ───────────────────(no mode
 - **Everything outgoing has a "Why?" button**, answered from the log and not made up by a model. `nag why <id>` does the same.
 - **Limits** cover runs per hour and day, estimated dollars per day, and nags per hour and day. They are counted from the log, so a restart doesn't reset them. `usdPerDay` works with claude only; codex reports no cost.
 
+## Conversations
+
+While you're chatting, nag keeps one `claude` or `codex` process open and talks to it over JSON lines (`claude --input-format stream-json`, `codex app-server`), sending only your message and what changed since the last turn. After `session.idleMinutes` (60) of silence, or once it passes `session.maxTokens`, the conversation ends: a short summary is saved to the log and the next message starts fresh with recent messages and the last 10 summaries. See them with `nag log --type conversation.summary`. Sessions stay on one machine; after a restart nag resumes them by id, and if one is lost it rebuilds the context from nag-db. `session.idleMinutes 0` turns this off.
+
 ## Goals
 
 `goals/<id>/goal.md` in nag-db. Each goal picks how it is tracked:

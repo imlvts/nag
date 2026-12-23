@@ -192,6 +192,7 @@ export async function main(argv) {
       const images = o.image ? [store.saveMedia(fs.readFileSync(o.image))] : [];
       const ev = store.event('msg.in', { ...meta, text, images: images.length ? images : undefined });
       const n = await chat(store, { messages: [{ text, images, event: ev.id }], channel: 'cli', via: 'cli' });
+      await (await import('./agent.js')).closeAgents(); // the session stays on disk for the next `nag ask`
       n.sent = new Date().toISOString(); n.refs = [{ channel: 'cli' }]; store.saveNotif(n);
       store.event('notify.sent', { notif: n.id, kind: n.kind, via: 'cli', text: n.text, run: n.run, cause: n.event });
       console.log(n.text + (n.image ? `\n[image: ${n.image}]` : '') + (n.buttons.length ? `\n[${n.buttons.map(b => b.label).join('] [')}]` : ''));

@@ -5,7 +5,9 @@ import { HOST, readJSON, pidAlive } from './util.js';
 import { cronNext } from './time.js';
 import { getSecret, redact } from './secrets.js';
 import { syncDb } from './git.js';
-import { think, chat, taskButtons } from './brain.js';
+import { think, chat, summarize, taskButtons } from './brain.js';
+import { closeAgents } from './agent.js';
+import { endIdle, summarized } from './sessions.js';
 import { deliver, press } from './notify.js';
 import { command } from './commands.js';
 import { createProposal } from './proposals.js';
@@ -37,7 +39,7 @@ export class Daemon {
   }
   async stop() {
     clearInterval(this.timer); this.stopping = true;
-    await Promise.all(this.channels.map(c => c.stop())); this.channels = [];
+    await Promise.all([closeAgents(), ...this.channels.map(c => c.stop())]); this.channels = [];
     this.store.event('daemon.stop', { actor: 'nag' });
     await this.sync().catch(() => {});
     fs.rmSync(this.pidFile, { force: true });
@@ -65,6 +67,7 @@ export class Daemon {
     const active = c.activeHost === HOST;
     if (active !== this.active || !this.announced) { this.log(active ? `active on ${HOST}` : `standing by: ${c.activeHost} is active (nag takeover to switch)`); this.active = active; this.announced = true; }
     await this.connect(active ? c : null);
+    if (!c.paused) this.summaries(); // also on standby: sessions are per machine
     if (!active) return;
     if (!c.paused) this.schedule(c);
     this.reminders(c);
@@ -137,6 +140,20 @@ export class Daemon {
         this.store.addNotif({ kind: 'nag', text, task: t.id, goal: t.goal, exact: t.exact, buttons: taskButtons(t.id), why }, { actor: 'nag', cause: ev.id });
       });
     }
+  }
+
+  summaries() {
+    if (this.summarizing || Date.now() < (this.summaryRetry ?? 0)) return;
+    const [conv] = endIdle(this.store); // one per tick
+    if (!conv) return;
+    this.summarizing = true;
+    this.background(async () => {
+      try {
+        const r = await summarize(this.store, conv, { log: this.log });
+        if (r.ok) summarized(this.store, conv);
+        else { this.summaryRetry = Date.now() + 3600_000; if (!r.blocked) this.trouble(`Could not summarize our last conversation: ${r.error}`); }
+      } finally { this.summarizing = false; }
+    });
   }
 
   jobs() {

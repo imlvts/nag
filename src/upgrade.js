@@ -63,11 +63,8 @@ export async function selfChange(store, p, meta, { repo = REPO, log = () => {} }
     const start = store.event('run.start', { ...meta, kind: 'self_change', class: 'chat', run: p.id, provider: cfg.agent.provider });
     log(`self-change ${p.id} started on ${branch}`);
     const system = 'You are modifying the source code of `nag`, a Node.js personal assistant, in the current directory. Read README.md first. Make exactly the change described, in the style of the existing code, with tests. Run `npm test` before finishing. Never weaken these properties: agents cannot change goals or config without user approval, everything is logged with a reason, limits are enforced, tokens never reach nag-db or agents. Do not commit. Finish with a short plain summary of what changed.';
-    const o = { provider: cfg.agent.provider, system, prompt: p.content, cwd: dir, timeoutSec: c.timeoutSec, maxUsd: c.maxUsdPerRun, runId: p.id, write: true };
-    const r = await runAgent(o.provider === 'codex' ? { ...o, model: c.codexModel } : { ...o, rawArgs: ['-p', '--output-format', 'json', '--no-session-persistence', '--setting-sources', '', '--strict-mcp-config',
-      '--permission-mode', 'acceptEdits', '--permission-prompts', 'none', '--tools', 'Read,Grep,Glob,Edit,Write,Bash', '--append-system-prompt', system,
-      ...(c.claudeModel ? ['--model', c.claudeModel] : []), '--max-budget-usd', String(c.maxUsdPerRun),
-      '--allowedTools', 'Bash(npm test *)', 'Bash(npm test)', 'Bash(node --test *)', 'Bash(git diff *)', 'Bash(git status *)', 'Bash(git log *)'] });
+    const r = await runAgent({ provider: cfg.agent.provider, model: cfg.agent.provider === 'codex' ? c.codexModel : c.claudeModel, system, prompt: p.content, cwd: dir, timeoutSec: c.timeoutSec, maxUsd: c.maxUsdPerRun, runId: p.id, write: true, code: true,
+      tools: ['Bash(npm test *)', 'Bash(npm test)', 'Bash(node --test *)', 'Bash(git diff *)', 'Bash(git status *)', 'Bash(git log *)'] });
     store.event('run.end', { ...meta, cause: start.id, run: p.id, kind: 'self_change', ok: r.ok, error: r.error, cost: r.cost, summary: r.ok ? truncate(r.output, 1000) : undefined });
     if (!r.ok) throw new Error(r.error);
     git(dir, ['add', '-A', '--', '.', ':!node_modules']);

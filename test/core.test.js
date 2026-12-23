@@ -172,7 +172,7 @@ test('agent command lines', () => {
   assert.ok(base.includes('--strict-mcp-config')); assert.equal(base[base.indexOf('--tools') + 1], 'Read,Grep,Glob');
   const more = claudeArgs({ system: 's', tools: ['Bash(git log *)', 'mcp__notion__x'], dirs: ['/d'] });
   assert.ok(!more.includes('--strict-mcp-config')); assert.equal(more[more.indexOf('--tools') + 1], 'Read,Grep,Glob,Bash'); assert.deepEqual(more.slice(-2), ['Bash(git log *)', 'mcp__notion__x']);
-  assert.ok(codexArgs({}, '/t').includes('read-only')); assert.ok(codexArgs({ write: true }, '/t').includes('workspace-write'));
+  assert.deepEqual(codexArgs({}), ['app-server', '--disable', 'apps', '--disable', 'plugins', '--disable', 'hooks']); assert.deepEqual(codexArgs({ tools: ['mcp__x'] }), ['app-server']);
   const st = strictify(SCHEMA), act = st.properties.actions.items;
   assert.deepEqual(act.required.sort(), Object.keys(act.properties).sort()); assert.deepEqual(act.properties.due.type, ['string', 'null']); assert.ok(act.properties.status.enum.includes(null));
 });

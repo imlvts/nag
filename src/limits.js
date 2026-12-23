@@ -15,10 +15,10 @@ export function usage(store) {
     nagsPerHour: nags.filter(e => e.ts >= hr).length,
   };
 }
-// kind: chat | auto | nag. Returns null, or the reason it is not allowed right now.
+// kind: chat | auto | summary | nag. Returns null, or the reason it is not allowed right now.
 export function overLimit(store, kind) {
   const u = usage(store), l = store.config().limits;
-  const keys = { chat: ['chatRunsPerDay', 'runsPerHour', 'usdPerDay'], auto: ['autoRunsPerDay', 'runsPerHour', 'usdPerDay'], nag: ['nagsPerDay', 'nagsPerHour'] }[kind];
+  const keys = { chat: ['chatRunsPerDay', 'runsPerHour', 'usdPerDay'], auto: ['autoRunsPerDay', 'runsPerHour', 'usdPerDay'], summary: ['runsPerHour', 'usdPerDay'], nag: ['nagsPerDay', 'nagsPerHour'] }[kind];
   const hit = keys.find(k => u[k] >= l[k]);
   return hit ? `limits.${hit} reached (${u[hit]}/${l[hit]})` : null;
 }

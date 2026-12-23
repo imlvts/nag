@@ -26,7 +26,9 @@ export const DEFAULTS = {
   notify: { channels: 'auto' },             // auto = where you last wrote; or "telegram", "discord", "all"
   telegram: { owner: null },
   discord: { owner: null },
-  context: { messages: 30, events: 40 },
+  // Chat reuses the agent's own session until it goes quiet or grows too big; then it is summarized. 0 idleMinutes = off.
+  session: { idleMinutes: 60, maxTokens: 80000 },
+  context: { messages: 30, events: 40, summaries: 10 },
   media: { maxMb: 10 },
 };
 
@@ -43,7 +45,7 @@ const NULLABLE_STRINGS = ['activeHost', 'agent.codexModel', 'agent.claudeModel',
 
 // Validates and normalizes a value for a known key; throws with a readable reason.
 export function checkSetting(key, value) {
-  if (/token|secret|password/i.test(key)) throw new Error('secrets do not go in config; use: nag secret set <telegram|discord>');
+  if (/token$|secret|password/i.test(key)) throw new Error('secrets do not go in config; use: nag secret set <telegram|discord>');
   if (!Object.hasOwn(DEFAULTS, key.split('.')[0]) || getKey(DEFAULTS, key) === undefined) throw new Error(`unknown setting "${key}"`);
   const def = getKey(DEFAULTS, key);
   if (isObj(def)) throw new Error(`"${key}" is a group; set one of: ${Object.keys(def).map(k => `${key}.${k}`).join(', ')}`);

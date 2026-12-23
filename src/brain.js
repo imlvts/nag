@@ -5,7 +5,8 @@ import { REPO, HOST, newId, truncate, expandHome } from './util.js';
 import { fmt, parseTime } from './time.js';
 import { runAgent, runProcess } from './agent.js';
 import { overLimit, usage } from './limits.js';
-import { TASK_OPEN } from './store.js';
+import { TASK_OPEN, sha } from './store.js';
+import * as sessions from './sessions.js';
 import { createProposal } from './proposals.js';
 import { redact } from './secrets.js';
 
@@ -55,8 +56,7 @@ async function contextOutput(store, goal) {
   return out.join('\n\n');
 }
 
-function conversation(store, tz, n) {
-  const evs = store.events({ limit: n, filter: e => e.type === 'msg.in' || e.type === 'button' || (e.type === 'notify.sent' && e.kind !== 'system') });
+function conversation(evs, tz) {
   return evs.map(e => {
     const at = fmt(e.ts, tz);
     if (e.type === 'msg.in') return `[${at}] user: ${truncate(e.text, 1500)}${e.quote ? ` (replying to: "${truncate(e.quote, 200)}")` : ''}${e.images?.length ? ` [images: ${e.images.join(', ')}]` : ''}`;
@@ -64,14 +64,17 @@ function conversation(store, tz, n) {
     return `[${at}] nag (${e.kind} ${e.notif}${e.task ? `, ${e.task}` : ''}): ${truncate(e.text, 1000)}`;
   }).join('\n');
 }
+const isTalk = e => e.type === 'msg.in' || e.type === 'button' || (e.type === 'notify.sent' && e.kind !== 'system');
+const isLog = e => !/^(msg\.in|notify\.|sync|run\.start|daemon|conversation\.)/.test(e.type);
+const logLines = (evs, tz) => evs.map(e => `${fmt(e.ts, tz)} ${e.type} ${e.task ?? e.goal ?? e.key ?? ''} ${truncate(e.title ?? e.summary ?? e.error ?? '', 160)}${e.why ? ` | why: ${truncate(e.why, 160)}` : ''}`).join('\n');
 
-export async function buildPrompt(store, { kind, goal, messages = [], instruction, now = new Date() }) {
-  const c = store.config(), tz = c.timezone, u = usage(store);
+// Slow-changing state, by section, so a resumed session is only sent the parts that changed.
+async function stateSections(store, { kind, goal }) {
+  const tz = store.config().timezone, out = {};
   const goals = store.goals(), focus = goal ? goals.filter(g => g.id === goal) : goals.filter(g => g.status === 'active');
-  const s = [`Now: ${fmt(now, tz)} (${tz}). Quiet hours ${c.quietHours.from}-${c.quietHours.to}. Nags sent in the last 24h: ${u.nagsPerDay} of ${c.limits.nagsPerDay}.${c.paused ? ' Nagging is paused.' : ''}`];
   const mine = store.readText('instructions.md').trim();
-  if (mine) s.push(`# The user's standing instructions\n${mine}`);
-  s.push('# Goals');
+  if (mine) out.instructions = `# The user's standing instructions\n${mine}`;
+  const s = ['# Goals'];
   if (!goals.length) s.push('No goals yet. Do not make any up.');
   for (const g of goals) {
     if (g.error) { s.push(`## ${g.id}: unreadable (${g.error})`); continue; }
@@ -83,22 +86,49 @@ export async function buildPrompt(store, { kind, goal, messages = [], instructio
     if (st) s.push(block(`goals/${g.id}/status.md`, truncate(st, 6000)));
     if (g.context.length && kind !== 'chat') s.push(block(`context commands for ${g.id}`, await contextOutput(store, g)));
   }
+  out.goals = s.join('\n\n');
   const about = store.readText('notes/about.md').trim();
-  if (about) s.push(block('notes/about.md', truncate(about, 4000)));
-  s.push('# Open tasks\n' + block('tasks', store.tasks().map(t => JSON.stringify({ id: t.id, title: t.title, goal: t.goal ?? undefined, status: t.status, due: fmt(t.due, tz) || undefined,
-    remindAt: fmt(t.remindAt, tz) || undefined, timePickedByUser: (t.remindAt && t.exact) || undefined, nagged: t.nagCount || undefined, notes: truncate(t.notes, 400) || undefined, by: t.createdBy, created: fmt(t.created, tz) })).join('\n')));
-  const pend = store.proposals();
-  if (pend.length) s.push('# Waiting for the user\'s approval\n' + block('proposals', pend.map(p => `${p.id} ${p.kind} ${p.goal ?? p.key ?? ''}: ${p.why}`).join('\n')));
-  s.push('# Recent conversation\n' + block('conversation', conversation(store, tz, c.context.messages)));
-  s.push('# Recent log\n' + block('events', store.events({ limit: c.context.events, filter: e => !/^(msg\.in|notify\.|sync|run\.start|daemon)/.test(e.type) })
-    .map(e => `${fmt(e.ts, tz)} ${e.type} ${e.task ?? e.goal ?? e.key ?? ''} ${truncate(e.title ?? e.summary ?? e.error ?? '', 160)}${e.why ? ` | why: ${truncate(e.why, 160)}` : ''}`).join('\n')));
+  if (about) out.about = `# About the user\n${block('notes/about.md', truncate(about, 4000))}`;
+  out.tasks = '# Open tasks\n' + block('tasks', store.tasks().map(t => JSON.stringify({ id: t.id, title: t.title, goal: t.goal ?? undefined, status: t.status, due: fmt(t.due, tz) || undefined,
+    remindAt: fmt(t.remindAt, tz) || undefined, timePickedByUser: (t.remindAt && t.exact) || undefined, nagged: t.nagCount || undefined, notes: truncate(t.notes, 400) || undefined, by: t.createdBy, created: fmt(t.created, tz) })).join('\n'));
+  out.proposals = '# Waiting for the user\'s approval\n' + block('proposals', store.proposals().map(p => `${p.id} ${p.kind} ${p.goal ?? p.key ?? ''}: ${p.why}`).join('\n'));
+  return out;
+}
+const hashAll = sections => Object.fromEntries(Object.entries(sections).map(([k, v]) => [k, sha(v)]));
+
+// With `session` (one being resumed) this holds only what is new since its last turn.
+// -> { text, seen, hashes }: what the agent has now been shown, to be kept with the session.
+export async function buildPrompt(store, { kind, goal, messages = [], instruction, session, now = new Date() }) {
+  const c = store.config(), tz = c.timezone, u = usage(store);
+  const evs = store.events({ since: session ? session.seen.ts : undefined, limit: session ? undefined : 2000 });
+  const sections = await stateSections(store, { kind, goal }), hashes = hashAll(sections), last = evs.at(-1);
+  const seen = last ? { ts: last.ts, id: last.id } : { ts: now.toISOString(), id: null };
+  const s = [`Now: ${fmt(now, tz)} (${tz}). Quiet hours ${c.quietHours.from}-${c.quietHours.to}. Nags sent in the last 24h: ${u.nagsPerDay} of ${c.limits.nagsPerDay}.${c.paused ? ' Nagging is paused.' : ''}`];
+  const answering = new Set(messages.map(m => m.event));
+
+  if (session) {
+    const changed = Object.keys(sections).filter(k => hashes[k] !== session.hashes[k]), gone = Object.keys(session.hashes).filter(k => !(k in sections));
+    if (changed.length || gone.length) s.push('Sections below replace the earlier versions; everything not repeated is unchanged.');
+    s.push(...changed.map(k => sections[k]), ...gone.map(k => `(The "${k}" section is now empty.)`));
+    const fresh = evs.slice(evs.findIndex(e => e.id === session.seen.id) + 1).filter(e => !answering.has(e.id));
+    // Its own replies are already in the session.
+    const talk = fresh.filter(e => isTalk(e) && !(e.kind === 'reply' && session.runs.includes(e.run))), log = fresh.filter(isLog);
+    if (talk.length) s.push('# Also said since your last turn (other messages, taps, nags)\n' + block('conversation', conversation(talk.slice(-c.context.messages), tz)));
+    if (log.length) s.push('# Log since your last turn, including what became of your own actions\n' + block('events', logLines(log.slice(-c.context.events), tz)));
+  } else {
+    s.push(...Object.values(sections));
+    const past = store.events({ type: 'conversation.summary', limit: c.context.summaries, filter: e => e.text });
+    if (past.length) s.push('# Earlier conversations, summarized\n' + block('summaries', past.map(e => `[${fmt(e.from, tz)}, ${e.via}] ${e.text}`).join('\n')));
+    s.push('# Recent conversation\n' + block('conversation', conversation(evs.filter(e => isTalk(e) && !answering.has(e.id)).slice(-c.context.messages), tz)));
+    s.push('# Recent log\n' + block('events', logLines(evs.filter(isLog).slice(-c.context.events), tz)));
+  }
 
   s.push('# What to do now');
   if (kind === 'chat') s.push(`The user just wrote:\n\n${messages.map(m => (m.quote ? `(replying to: "${truncate(m.quote, 500)}")\n` : '') + (m.text || '(image only)')).join('\n\n')}\n\nAnswer in \`reply\`, and add any actions it calls for. Say something is done only if you include the action for it. The reply goes to a phone chat: keep it short.`);
   else if (kind === 'goal') s.push(`Scheduled check of goal "${goal}". Work out where it stands from the data above and anything you are allowed to read. Update its status.md if something changed. Add, update or close tasks as evidence supports. Notify only if the user needs to do or know something now and hasn't been told. Doing nothing is a fine outcome.`);
   else if (kind === 'review') s.push('Daily review across all goals and tasks. Pick what matters today. If something needs the user, send ONE notify that leads with the single most useful next step, with at most two others. Give stale tasks a sensible remindAt, or ask whether to drop them. If there is nothing worth their attention, send nothing.');
   else if (kind === 'action') s.push(`The user approved this exact action for goal "${goal}":\n\n${instruction}\n\nDo precisely that with your tools, nothing beyond it. Then notify them of the real outcome, including any failure, and update notes or tasks.`);
-  return s.join('\n\n');
+  return { text: s.join('\n\n'), seen, hashes };
 }
 
 // Applies one action. Throws with a reason if it isn't allowed.
@@ -153,13 +183,33 @@ export async function think(store, { kind, goal, messages = [], instruction, cau
   const active = store.goals().filter(x => x.status === 'active');
   const dirs = [...new Set((g ? [g] : active).flatMap(x => x.dirs))].map(expandHome).filter(d => fs.existsSync(d));
   const before = tools.length || write ? store.protectedFiles() : null;
-  let prompt = '', r;
   const system = fs.readFileSync(path.join(REPO, 'prompts', 'system.md'), 'utf8');
-  try {
-    prompt = await buildPrompt(store, { kind, goal, messages, instruction });
-    r = await runAgent({ provider: a.provider, model: a.provider === 'codex' ? a.codexModel : a.claudeModel, system, prompt, schema: SCHEMA, tools, dirs, write,
-      images: messages.flatMap(m => m.images ?? []).map(i => store.p(i)), cwd: store.root, timeoutSec: a.timeoutSec, maxUsd: a.maxUsdPerRun, runId: id });
-  } catch (e) { r = { ok: false, error: e.message }; }
+  const model = a.provider === 'codex' ? a.codexModel : a.claudeModel;
+  const base = { provider: a.provider, model, system, schema: SCHEMA, tools, dirs, write, images: messages.flatMap(m => m.images ?? []).map(i => store.p(i)), cwd: store.root, timeoutSec: a.timeoutSec, maxUsd: a.maxUsdPerRun, runId: id };
+  const firstTs = messages.length ? store.events({ since: Date.now() - 86400_000, filter: e => e.id === messages[0].event })[0]?.ts ?? started.toISOString() : null;
+  const slot = kind === 'chat' && channel ? sessions.take(store, channel, sha(JSON.stringify([a.provider, model, system, tools, dirs])), firstTs) : null;
+  let session = slot?.session?.id ? slot.session : null, prompt = '', r, lost = 0;
+  const resumed = !!session;
+  const attempt = async () => {
+    try {
+      const p = await buildPrompt(store, { kind, goal, messages, instruction, session });
+      prompt = p.text;
+      const x = await runAgent({ ...base, prompt, ...(slot ? { keep: true, pool: `${store.root}|${channel}`, idleMs: c.session.idleMinutes * 60_000 } : {}), resume: session?.id, costSoFar: session?.cost });
+      // claude reports the running total of a resumed session; count only this turn.
+      if (session && x.cost !== undefined) { x.total = x.cost; x.cost = Math.max(0, x.cost - (session.cost ?? 0)); }
+      if (x.ok && slot && x.session) sessions.save(store, channel, { id: x.session, cost: x.total ?? x.cost ?? 0, tokens: x.tokens, seen: p.seen, hashes: p.hashes, runs: [...(session?.runs ?? []), id] });
+      if (!x.ok && session && x.total) session.cost = x.total;
+      return x;
+    } catch (e) { return { ok: false, error: e.message }; }
+  };
+  r = await attempt();
+  if (!r.ok && session && !r.timedOut) { // session file gone, or it can't continue: same question, full prompt
+    log(`run ${id}: could not resume (${r.error}); starting a new session`);
+    store.event('session.lost', { ...meta, session: session.id, error: r.error });
+    sessions.drop(store, channel); lost = r.cost ?? 0; session = null;
+    r = await attempt(); r.cost = (r.cost ?? 0) + lost;
+  }
+  if (slot && !r.ok) sessions.release(store, channel, session?.cost);
 
   if (before) restoreProtected(store, before, startEv, meta);
   const rejected = [], applied = [];
@@ -168,8 +218,8 @@ export async function think(store, { kind, goal, messages = [], instruction, cau
     catch (e) { rejected.push({ type: act.type, reason: e.message }); store.event('action.rejected', { ...meta, goal: act.goal, why: act.why, action: act, error: e.message }); }
   }
   const ended = new Date(), summary = r.ok ? r.output.summary : undefined;
-  store.saveRun({ id, kind, goal, cause, host: HOST, provider: a.provider, tools, started: started.toISOString(), ended: ended.toISOString(), ok: r.ok, error: r.error, cost: r.cost, usage: r.usage, denied: r.denied, summary, applied, rejected, output: r.output, prompt });
-  const endEv = store.event('run.end', { ...meta, cause: startEv.id, kind, goal, ok: r.ok, error: r.error, cost: r.cost, ms: ended - started, summary });
+  store.saveRun({ id, kind, goal, cause, host: HOST, provider: a.provider, tools, started: started.toISOString(), ended: ended.toISOString(), ok: r.ok, error: r.error, cost: r.cost, usage: r.usage, denied: r.denied, session: r.session, resumed: resumed && !!session, tokens: r.tokens, summary, applied, rejected, output: r.output, prompt });
+  const endEv = store.event('run.end', { ...meta, cause: startEv.id, kind, goal, ok: r.ok, error: r.error, cost: r.cost, tokens: r.tokens, resumed: (resumed && !!session) || undefined, ms: ended - started, summary });
   log(`run ${id} ${r.ok ? `ok: ${summary}` : `failed: ${r.error}`}`);
   return { ...r, id, event: endEv.id, applied, rejected };
 }
@@ -203,4 +253,25 @@ export async function chat(store, { messages, channel, via, log }) {
     if (r.output.replyImage) try { image = store.resolveImage(r.output.replyImage, store.goals().flatMap(g => g.dirs).map(expandHome)); } catch (e) { text += `\n\n(Could not attach image: ${e.message})`; }
   }
   return store.addNotif({ kind: 'reply', text: redact(text), buttons, image, channel, exact: true, why }, { actor: 'agent', via, run: r.id, cause: r.event ?? cause });
+}
+
+// A finished conversation becomes a few sentences that later prompts include.
+// Works from the log, not the agent's session, so it is cheap and survives losing the session.
+export async function summarize(store, conv, { log = () => {} } = {}) {
+  const over = overLimit(store, 'summary');
+  if (over) return { ok: false, blocked: true, error: over };
+  const c = store.config(), a = c.agent, id = newId('r', 7), started = new Date().toISOString();
+  const evs = store.events({ since: conv.started, until: conv.until, filter: e => isTalk(e) && e.via?.split(',').includes(conv.channel) });
+  if (!evs.length) return { ok: true, text: '' };
+  const why = `the conversation ended: ${conv.reason}`;
+  const start = store.event('run.start', { actor: 'nag', run: id, kind: 'summary', class: 'summary', provider: a.provider, cause: evs.at(-1).id, why });
+  const prompt = `Conversation on ${conv.channel}, times in ${c.timezone}:\n\n${block('conversation', truncate(conversation(evs, c.timezone), 60_000))}`;
+  const r = await runAgent({ provider: a.provider, model: a.provider === 'codex' ? a.codexModel : a.claudeModel, system: fs.readFileSync(path.join(REPO, 'prompts', 'summary.md'), 'utf8'), prompt,
+    schema: { type: 'object', required: ['summary'], additionalProperties: false, properties: { summary: str } }, cwd: store.root, timeoutSec: a.timeoutSec, maxUsd: a.maxUsdPerRun, runId: id });
+  const text = r.ok ? r.output.summary.trim() : undefined;
+  store.saveRun({ id, kind: 'summary', host: HOST, provider: a.provider, started, ended: new Date().toISOString(), ok: r.ok, error: r.error, cost: r.cost, usage: r.usage, summary: text, prompt });
+  store.event('run.end', { actor: 'agent', run: id, cause: start.id, kind: 'summary', ok: r.ok, error: r.error, cost: r.cost });
+  if (r.ok) store.event('conversation.summary', { actor: 'agent', via: conv.channel, run: id, cause: start.id, from: conv.started, to: evs.at(-1).ts, messages: evs.length, text, why });
+  log(`summary ${id} ${r.ok ? `of ${evs.length} messages saved` : `failed: ${r.error}`}`);
+  return { ...r, text };
 }

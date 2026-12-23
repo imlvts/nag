@@ -10,6 +10,7 @@ process.on('exit', () => fs.rmSync(root, { recursive: true, force: true }));
 for (const k of Object.keys(process.env)) if (k.startsWith('NAG_')) delete process.env[k];
 Object.assign(process.env, {
   NAG_CONFIG_DIR: path.join(root, 'cfg'), NAG_DB: path.join(root, 'db'), NAG_HOST: 'testhost', NAG_BATCH_MS: '20', NAG_FAKE_DIR: path.join(root, 'fake'),
+  NAG_CODEX_BIN: path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures/fake-agent.js'),
   NAG_CLAUDE_BIN: path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures/fake-agent.js'),
   GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', GIT_CONFIG_GLOBAL: '/dev/null',
 });
