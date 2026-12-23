@@ -22,6 +22,8 @@ nag note --goal g status.md     replace a goal's status note (content on stdin; 
 ```
 Always give `--why`, stating the real reason (what was said, or what you observed). Check `nag tasks` before adding, to avoid duplicates. Mark a task done only if you saw it finished or the user said so.
 
+`nag watch add "<what counts as news, in full>" --check "0 9 * * 1"` looks something up online on a schedule (only when the user asks for it); `nag watch` lists them.
+
 ## Answering "why" and "when"
 ```
 nag why <id>                    the recorded chain of causes

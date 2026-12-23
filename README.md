@@ -50,6 +50,12 @@ A revised proposal replaces the earlier one, and proposals overtaken by events c
 
 While you're chatting, nag keeps one `claude` or `codex` process open and talks to it over JSON lines (`claude --input-format stream-json`, `codex app-server`), sending only your message and what changed since the last turn. After `session.idleMinutes` (60) of silence, or once it passes `session.maxTokens`, the conversation ends: a short summary is saved to the log and the next message starts fresh with recent messages and the last 10 summaries. See them with `nag log --type conversation.summary`. Sessions stay on one machine; after a restart nag resumes them by id, and if one is lost it rebuilds the context from nag-db. `session.idleMinutes 0` turns this off.
 
+## Watches
+
+Ask in chat for things like "tell me when a new Zig release is out" or "check weekly for cheap flights to Lisbon in May". nag looks right away, then on the schedule, and messages you only about what is new, with the source. What it has already told you is remembered in `watches/`. "Not useful" on a finding makes it narrow the search; "Stop watching" ends it. Also: `/watches`, `/check w-...`, `nag watch`.
+
+The agent that reads the web sees only the watch's own text, never your goals, tasks, mail or files, so a hostile page has nothing private to leak. Up to `limits.watches` (15) and `limits.watchRunsPerDay` (20), at most hourly each.
+
 ## Email
 
 nag can watch any number of Gmail inboxes and tell you about mail that needs you. For each account, turn on 2-Step Verification, make an [app password](https://myaccount.google.com/apppasswords), then:

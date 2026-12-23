@@ -6,6 +6,7 @@ import { fmt, parseTime } from './time.js';
 import { runAgent, runProcess } from './agent.js';
 import { flatten } from './config.js';
 import { launchRc, rcText } from './rc.js';
+import { setWatch, watches, watchLine } from './watch.js';
 import { overLimit, usage } from './limits.js';
 import { TASK_OPEN, sha } from './store.js';
 import * as sessions from './sessions.js';
@@ -24,7 +25,7 @@ export const SCHEMA = {
     replyImage: { type: 'string', description: 'Optional path of an image file to attach to the reply.' },
     replyButtons: BUTTONS,
     actions: { type: 'array', items: { type: 'object', required: ['type', 'why'], additionalProperties: false, properties: {
-      type: { type: 'string', enum: ['task_add', 'task_update', 'notify', 'note', 'propose', 'withdraw', 'launch'] }, why: str, proposal: str, repo: str,
+      type: { type: 'string', enum: ['task_add', 'task_update', 'notify', 'note', 'propose', 'withdraw', 'launch', 'watch'] }, why: str, proposal: str, repo: str, watch: str, query: str, cron: str, watchStatus: { type: 'string', enum: ['active', 'paused', 'stopped'] },
       title: str, goal: str, task: str, due: str, remindAt: str, nagEvery: { type: 'number' }, notes: str, exact: bool,
       status: { type: 'string', enum: ['open', 'doing', 'done', 'dropped'] },
       text: str, image: str, buttons: BUTTONS,
@@ -63,7 +64,7 @@ function conversation(evs, tz) {
     const at = fmt(e.ts, tz);
     if (e.type === 'msg.in') return `[${at}] user: ${truncate(e.text, 1500)}${e.quote ? ` (replying to: "${truncate(e.quote, 200)}")` : ''}${e.images?.length ? ` [images: ${e.images.join(', ')}]` : ''}`;
     if (e.type === 'button') return `[${at}] user pressed "${e.label}" on ${e.notif}`;
-    return `[${at}] nag (${e.kind} ${e.notif}${e.task ? `, ${e.task}` : ''}${e.mail ? `, mail ${e.mail}` : ''}): ${truncate(e.text, 1000)}`;
+    return `[${at}] nag (${e.kind} ${e.notif}${e.task ? `, ${e.task}` : ''}${e.mail ? `, mail ${e.mail}` : ''}${e.watch ? `, watch ${e.watch}` : ''}): ${truncate(e.text, 1000)}`;
   }).join('\n');
 }
 const isTalk = e => e.type === 'msg.in' || e.type === 'button' || (e.type === 'notify.sent' && e.kind !== 'system');
@@ -94,6 +95,8 @@ export async function stateSections(store, { kind, goal }) {
   out.tasks = '# Open tasks\n' + block('tasks', store.tasks().map(t => JSON.stringify({ id: t.id, title: t.title, goal: t.goal ?? undefined, status: t.status, due: fmt(t.due, tz) || undefined,
     remindAt: fmt(t.remindAt, tz) || undefined, timePickedByUser: (t.remindAt && t.exact) || undefined, nagged: t.nagCount || undefined, notes: truncate(t.notes, 400) || undefined, by: t.createdBy, created: fmt(t.created, tz) })).join('\n'));
   out.proposals = '# Waiting for the user\'s approval\n' + block('proposals', store.proposals().map(p => `${p.id} ${p.kind} ${p.goal ?? p.key ?? ''}: ${p.why}`).join('\n'));
+  const ws = watches(store);
+  if (ws.length) out.watches = `# Watches\n${block('watches', ws.map(w => `${watchLine(w, tz)}\n  looks for: ${w.query}`).join('\n'))}`;
   if (kind === 'chat') out.settings = `# Settings (exact keys for config_set)\n${JSON.stringify(flatten(store.config()))}`;
   return out;
 }
@@ -165,6 +168,9 @@ function applyAction(store, a, { kind, meta, goal, chatChannel }) {
     case 'launch':
       if (!fromUser) throw new Error('only when the user asks for it in chat');
       return launchRc(store, a.repo, m).then(r => store.addNotif({ kind: 'result', text: rcText(r), channel: chatChannel, exact: true, why: a.why }, m));
+    case 'watch':
+      if (!fromUser) throw new Error('only the user decides what to watch; suggest it instead');
+      return setWatch(store, a.watch || undefined, { title: a.title, query: a.query, cron: a.cron, goal: a.goal, status: a.watchStatus }, { ...m, actor: 'user' });
     case 'withdraw': return withdraw(store, a.proposal, m);
     default: throw new Error(`unknown action ${a.type}`);
   }

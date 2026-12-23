@@ -20,6 +20,7 @@ export const DEFAULTS = {
     chatRunsPerDay: 80, autoRunsPerDay: 20, runsPerHour: 20, usdPerDay: 5,
     nagsPerDay: 10, nagsPerHour: 4,
     mailRunsPerDay: 60, // new mail is sorted in batches, one run per batch
+    watches: 15, watchRunsPerDay: 20, // scheduled web lookups
     rcOpen: 4, rcPerHour: 8, // claude --rc windows: open at once, started per hour
   },
   nag: { everyMinutes: 1440, maxRepeats: 5 },

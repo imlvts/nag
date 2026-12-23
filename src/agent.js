@@ -89,19 +89,22 @@ class JsonlAgent {
   }
 }
 
+const LOCAL = ['localhost', '127.0.0.1', '0.0.0.0', '[::1]', '169.254.169.254'];
 export function claudeArgs(o) {
   const a = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--setting-sources', '', '--permission-prompts', 'none'];
   if (o.resume) a.push('--resume', o.resume); else if (!o.keep) a.push('--no-session-persistence');
   const tools = o.tools ?? [];
   const names = o.code ? ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash'] : [...new Set(['Read', 'Grep', 'Glob', ...tools.filter(t => !t.startsWith('mcp__')).map(builtin)])];
-  if (o.noTools) names.length = 0;
+  if (o.only) names.splice(0, Infinity, ...o.only); // exactly these, not even reading files
   a.push('--permission-mode', o.code ? 'acceptEdits' : 'dontAsk', '--tools', names.join(','), o.code ? '--append-system-prompt' : '--system-prompt', o.system);
   if (!hasMcp(tools)) a.push('--strict-mcp-config'); // connectors load only for goals that were granted some
   if (o.schema) a.push('--json-schema', JSON.stringify(o.schema));
   if (o.model) a.push('--model', o.model);
   if (o.maxUsd) a.push('--max-budget-usd', String(o.maxUsd));
   if (o.dirs?.length) a.push('--add-dir', ...o.dirs);
-  if (tools.length) a.push('--allowedTools', ...tools);
+  const allowed = o.only ?? tools;
+  if (allowed.length) a.push('--allowedTools', ...allowed);
+  if (allowed.includes('WebFetch')) a.push('--disallowedTools', ...LOCAL.map(h => `WebFetch(domain:${h})`));
   return a;
 }
 class Claude extends JsonlAgent {
@@ -128,7 +131,8 @@ class Claude extends JsonlAgent {
 // codex has no per-tool grants: a read-only sandbox, or a writable one for approved work.
 // Its app connectors, plugins and hooks stay off unless the goal was granted mcp tools.
 export function codexArgs(o) {
-  return ['app-server', ...(hasMcp(o.tools) ? [] : ['apps', 'plugins', 'hooks'].flatMap(f => ['--disable', f]))];
+  const off = [...(hasMcp(o.tools) ? [] : ['apps', 'plugins', 'hooks']), ...(o.only ? ['shell_tool', 'unified_exec', 'view_image'] : [])];
+  return ['app-server', ...off.flatMap(f => ['--disable', f])];
 }
 class Codex extends JsonlAgent {
   constructor(o) {
@@ -144,6 +148,7 @@ class Codex extends JsonlAgent {
     this.write({ method: 'initialized' });
     const config = {};
     if (!hasMcp(o.tools)) for (const name of Object.keys((await this.call('config/read', { includeLayers: false })).config?.mcp_servers ?? {})) config[`mcp_servers.${name}.enabled`] = false;
+    if (o.only) config.web_search = o.only.includes('WebSearch') ? 'live' : 'disabled';
     if (o.write && o.dirs?.length) config['sandbox_workspace_write.writable_roots'] = o.dirs;
     const p = { model: o.model ?? null, cwd: o.cwd, approvalPolicy: 'never', sandbox: o.write ? 'workspace-write' : 'read-only', developerInstructions: o.system, config };
     const r = o.resume ? await this.call('thread/resume', { ...p, threadId: o.resume, excludeTurns: true }) : await this.call('thread/start', { ...p, ephemeral: !o.keep });

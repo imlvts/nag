@@ -1,6 +1,7 @@
 // Chat commands answered instantly, without spending an agent run.
 import { fmt } from './time.js';
 import { usage } from './limits.js';
+import { watches, watch, watchLine } from './watch.js';
 import { repos } from './rc.js';
 import { explain } from './explain.js';
 
@@ -9,7 +10,8 @@ export const HELP = `Just write to me normally, or:
 /tasks - open tasks
 /goals - your goals
 /why <id> - why something happened
-/check [goal] - look at things now
+/watches - what I look up online for you
+/check [goal or watch] - look at things now
 /rc [repo] - start claude with remote control in a repo
 /pause, /resume - stop or restart nagging`;
 
@@ -41,7 +43,8 @@ export function command(store, text, meta, { check, rc }) {
     case 'rc': if (arg) { rc(arg); return null; } return `Repos: ${repos(store).map(r => r.name).join(', ') || 'none yet; set rc.repos'}`;
     case 'pause': store.setConfig('paused', true, meta); return 'Paused. No nags or scheduled checks until /resume. Reminders you set for an exact time still come.';
     case 'resume': store.setConfig('paused', false, meta); return 'Resumed.';
-    case 'check': if (arg) store.goal(arg); check(arg); return arg ? `Checking ${arg}.` : 'Reviewing everything.';
+    case 'watches': return watches(store).map(w => watchLine(w, store.config().timezone)).join('\n') || 'Not watching anything. Ask me, like: "tell me when a new Zig release is out".';
+    case 'check': if (arg) /^w-/.test(arg) ? watch(store, arg) : store.goal(arg); check(arg); return arg ? `Checking ${arg}.` : 'Reviewing everything.';
     default: return `I don't know /${m[1]}.\n${HELP}`;
   }
 }

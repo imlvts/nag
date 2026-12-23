@@ -6,6 +6,7 @@ import { inQuietHours } from './time.js';
 import { overLimit } from './limits.js';
 import { TASK_OPEN } from './store.js';
 import { decide } from './proposals.js';
+import { setWatch } from './watch.js';
 import { explain } from './explain.js';
 
 export function targets(store, n, channels) {
@@ -53,7 +54,7 @@ export async function deliver(store, channels, { log = () => {}, now = () => new
     }
     if (n.refs.length) {
       n.sent = new Date().toISOString(); store.saveNotif(n);
-      store.event('notify.sent', { notif: n.id, kind: n.kind, via: n.refs.map(r => r.channel).join(','), text: n.text, image: n.image, task: n.task, goal: n.goal, mail: n.mail, run: n.run, exact: n.exact || undefined, cause: n.event, error: errors.join('; ') || undefined });
+      store.event('notify.sent', { notif: n.id, kind: n.kind, via: n.refs.map(r => r.channel).join(','), text: n.text, image: n.image, task: n.task, goal: n.goal, mail: n.mail, watch: n.watch, run: n.run, exact: n.exact || undefined, cause: n.event, error: errors.join('; ') || undefined });
     } else {
       n.attempts++;
       n.nextTry = new Date(+now() + Math.min(3600, 15 * 2 ** n.attempts) * 1000).toISOString();
@@ -95,6 +96,7 @@ export async function press(store, channels, { channel, data }, { say, log = () 
   let note = b.label;
   if (b.do === 'say') await say({ channel, text: b.text, quote: n.text, cause: ev.id });
   else if (b.do === 'approve' || b.do === 'reject') note = decide(store, b.proposal, b.do === 'approve', m);
+  else if (b.do === 'watch_stop') { setWatch(store, b.watch, { status: 'stopped' }, m); note = 'Stopped watching.'; }
   else {
     const t = store.task(b.task);
     if (!TASK_OPEN.includes(t.status)) note = `Already ${t.status}`;

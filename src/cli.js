@@ -35,6 +35,10 @@ tasks      nag task add "<title>" [--goal g] [--due t] [--remind t] [--every min
            nag task done|drop|start|reopen <id>
            nag task snooze <id> <time>
            nag task edit <id> [--title --goal --due --remind --every --notes]
+watches    nag watch                                          list what is looked up online
+           nag watch add "<what to look for>" [--title s] [--check cron] [--goal g]
+           nag watch edit <id> [same options, --body "<what to look for>"]
+           nag watch pause|resume|stop|run <id>
 goals      nag goal add <id> --title "..." [--check cron] [--file f | --body s]
            nag goal edit <id> [--file f]                      opens $EDITOR without --file
            nag goal set <id> <field> <value>                  title status check tools approvedTools dirs context
@@ -178,6 +182,18 @@ export async function main(argv) {
       }
       await changed();
       return print(o.json ? t : `[${t.status}] ${taskLine(t, tz())}`);
+    }
+    case 'watch': {
+      const { setWatch, watches, watch, watchLine, runWatch } = await import('./watch.js'), [sub, id] = a, opt = { title: o.title, cron: o.check, goal: o.goal };
+      if (!sub) { const w = watches(store, { all: o.all }); return print(o.json ? w : w.map(x => `${watchLine(x, tz())}\n  ${x.query}`).join('\n') || 'Not watching anything.'); }
+      if (nested) fail('use a watch action');
+      if (sub === 'run') {
+        const r = await runWatch(store, id, { via: 'cli', log: m => console.error(m) }); if (!r.ok) fail(r.error);
+        console.log(r.output.summary); for (const f of r.fresh) console.log(`\n${f.title}\n${f.text}\n${f.url}`); return changed();
+      }
+      const w = sub === 'add' ? setWatch(store, null, { ...opt, query: a.slice(1).join(' ') }, meta) : sub === 'edit' ? setWatch(store, watch(store, id).id, { ...opt, query: o.body }, meta)
+        : setWatch(store, watch(store, id).id, { status: { pause: 'paused', resume: 'active', stop: 'stopped' }[sub] ?? fail('usage: nag watch add|edit|pause|resume|stop|run') }, meta);
+      console.log(watchLine(w, tz())); return changed();
     }
     case 'goal': {
       const [sub, id] = a;

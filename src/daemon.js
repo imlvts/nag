@@ -10,6 +10,7 @@ import { closeAgents } from './agent.js';
 import { endIdle, summarized } from './sessions.js';
 import { deliver, press, applyEdits } from './notify.js';
 import { mailAccounts } from './secrets.js';
+import { watches, runWatch } from './watch.js';
 import { poll, queued, triage, cleanup } from './mail.js';
 import { command } from './commands.js';
 import { launchRc, rcText, repos } from './rc.js';
@@ -97,18 +98,29 @@ export class Daemon {
     const st = this.store.state().lastCheck ?? {}, now = new Date();
     const plan = this.store.goals().filter(g => g.status === 'active' && (g.check || g.tools.length)).map(g => ({ key: `goal:${g.id}`, kind: 'goal', goal: g.id, cron: g.check || c.review.cron }));
     plan.push({ key: 'review', kind: 'review', cron: c.review.cron });
+    for (const w of watches(this.store)) if (w.status === 'active') plan.push({ key: `watch:${w.id}`, kind: 'watch', watch: w.id, goal: w.goal, cron: w.cron, now: !w.lastRun });
     for (const j of plan) {
       const last = st[j.key];
-      if (!last) { this.mark(j.key, now); continue; } // first sight: start counting from now
+      if (!last && !j.now) { this.mark(j.key, now); continue; } // first sight: start counting from now
       const ck = `${j.key}|${last}|${j.cron}|${c.timezone}`;
-      if (!this.nextDue.has(ck)) this.nextDue.set(ck, cronNext(j.cron, last, c.timezone));
-      const due = this.nextDue.get(ck);
+      if (!this.nextDue.has(ck)) this.nextDue.set(ck, cronNext(j.cron, last ?? now, c.timezone));
+      const due = !last ? now : this.nextDue.get(ck); // a new watch looks right away
       if (!due || due > now || this.queued.has(j.key)) continue;
       this.nextDue.delete(ck);
       this.mark(j.key, now); // marked before running, so a failing check can't loop
-      const ev = this.store.event('schedule.fire', { actor: 'nag', kind: j.kind, goal: j.goal, cron: j.cron, due: due.toISOString() });
-      this.check(j.kind, j.goal, ev.id, 'cron');
+      const ev = this.store.event('schedule.fire', { actor: 'nag', kind: j.kind, goal: j.goal, watch: j.watch, cron: j.cron, due: due.toISOString() });
+      if (j.watch) this.look(j.watch, ev.id, 'cron'); else this.check(j.kind, j.goal, ev.id, 'cron');
     }
+  }
+  look(id, cause, via) {
+    const key = `watch:${id}`;
+    if (this.queued.has(key)) return;
+    this.queued.add(key);
+    this.background(async () => {
+      this.queued.delete(key);
+      const r = await runWatch(this.store, id, { cause, via, log: this.log });
+      if (!r.ok) this.trouble(`Could not look up "${watches(this.store, { all: true }).find(w => w.id === id)?.title ?? id}": ${r.error}`, r.event ?? cause);
+    });
   }
   mark(key, at) { this.store.updateState(s => { (s.lastCheck ??= {})[key] = at.toISOString(); }); }
   check(kind, goal, cause, via) {
@@ -228,7 +240,7 @@ export class Daemon {
       let out;
       const reply = (text, buttons) => { this.store.addNotif({ kind: 'reply', text, buttons, channel, exact: true }, { actor: 'nag', via: channel, cause: ev.id }); return void this.flush(); };
       const rc = name => launchRc(this.store, name, { actor: 'user', via: channel, cause: ev.id }).then(r => reply(rcText(r)), e => reply(`Could not start it: ${e.message}`));
-      try { out = command(this.store, text, { actor: 'user', via: channel, cause: ev.id }, { check: g => this.check(g ? 'goal' : 'review', g, ev.id, channel), rc }); } catch (e) { out = e.message; }
+      try { out = command(this.store, text, { actor: 'user', via: channel, cause: ev.id }, { check: g => /^w-/.test(g ?? '') ? this.look(g, ev.id, channel) : this.check(g ? 'goal' : 'review', g, ev.id, channel), rc }); } catch (e) { out = e.message; }
       if (!out) return;
       return reply(out, /^\/rc\s*$/.test(text.trim()) ? repos(this.store).map(r => ({ label: r.name, do: 'say', text: `/rc ${r.name}` })) : []);
     }

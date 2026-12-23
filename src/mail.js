@@ -132,7 +132,7 @@ export async function triage(store, { log = () => {} } = {}) {
   const prompt = body => [`Now: ${fmt(new Date(), tz)} (${tz}).`, state.instructions, `# The user's mail rules\n${c.mail.rules.map(r => `- ${r}`).join('\n') || 'none yet'}`, state.goals, state.about, state.tasks,
     '# New mail', ...batch.map(q => block(`mail ${q.id}`, body(q)))].filter(Boolean).join('\n\n');
   const r = await runAgent({ provider: a.provider, model: a.provider === 'codex' ? a.codexModel : a.claudeModel, system: fs.readFileSync(path.join(REPO, 'prompts', 'mail.md'), 'utf8'), prompt: prompt(q => store.readText(`.nag/mail/${q.id}.txt`)),
-    schema: SCHEMA, noTools: true, cwd: store.root, timeoutSec: a.timeoutSec, maxUsd: a.maxUsdPerRun, runId: id });
+    schema: SCHEMA, only: [], cwd: store.root, timeoutSec: a.timeoutSec, maxUsd: a.maxUsdPerRun, runId: id });
 
   const done = new Map(), tasks = new Map(), byId = new Map(batch.map(q => [q.id, q]));
   // Tasks first, so a notify about the same mail can carry that task's buttons.
