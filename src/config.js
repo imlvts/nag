@@ -40,6 +40,9 @@ export function merge(base, over) {
 }
 export const getKey = (obj, key) => key.split('.').reduce((o, k) => o?.[k], obj);
 
+// { "quietHours.from": "22:00", ... }: every key that can be set, with its current value.
+export const flatten = (obj, prefix = '') => Object.assign({}, ...Object.entries(obj).map(([k, v]) => isObj(v) ? flatten(v, `${prefix}${k}.`) : { [prefix + k]: v }));
+
 const ENUMS = { 'agent.provider': ['claude', 'codex'], 'upgrade.mode': ['ask', 'auto', 'off'], 'notify.channels': ['auto', 'all', 'telegram', 'discord'] };
 const NULLABLE_STRINGS = ['activeHost', 'agent.codexModel', 'agent.claudeModel', 'code.codexModel', 'code.claudeModel', 'telegram.owner', 'discord.owner'];
 

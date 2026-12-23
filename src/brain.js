@@ -4,6 +4,7 @@ import path from 'node:path';
 import { REPO, HOST, newId, truncate, expandHome } from './util.js';
 import { fmt, parseTime } from './time.js';
 import { runAgent, runProcess } from './agent.js';
+import { flatten } from './config.js';
 import { overLimit, usage } from './limits.js';
 import { TASK_OPEN, sha } from './store.js';
 import * as sessions from './sessions.js';
@@ -92,6 +93,7 @@ async function stateSections(store, { kind, goal }) {
   out.tasks = '# Open tasks\n' + block('tasks', store.tasks().map(t => JSON.stringify({ id: t.id, title: t.title, goal: t.goal ?? undefined, status: t.status, due: fmt(t.due, tz) || undefined,
     remindAt: fmt(t.remindAt, tz) || undefined, timePickedByUser: (t.remindAt && t.exact) || undefined, nagged: t.nagCount || undefined, notes: truncate(t.notes, 400) || undefined, by: t.createdBy, created: fmt(t.created, tz) })).join('\n'));
   out.proposals = '# Waiting for the user\'s approval\n' + block('proposals', store.proposals().map(p => `${p.id} ${p.kind} ${p.goal ?? p.key ?? ''}: ${p.why}`).join('\n'));
+  if (kind === 'chat') out.settings = `# Settings (exact keys for config_set)\n${JSON.stringify(flatten(store.config()))}`;
   return out;
 }
 const hashAll = sections => Object.fromEntries(Object.entries(sections).map(([k, v]) => [k, sha(v)]));

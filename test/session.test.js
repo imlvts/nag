@@ -22,7 +22,7 @@ test('one process serves the conversation and is only sent what changed', async 
   const s = newStore(); s.saveGoal('fit', formatGoal({ title: 'Fit', body: 'GOAL-TEXT' }), U, { create: true });
   answer({ reply: 'REPLY-1', actions: [{ type: 'task_add', title: 'shoes', why: 'w' }] });
   const a = await say(s, 'first'); answer({ reply: 'ok' });
-  assert.match(a.call.prompt, /GOAL-TEXT/); assert.ok(!a.call.args.includes('--no-session-persistence'));
+  assert.match(a.call.prompt, /GOAL-TEXT/); assert.match(a.call.prompt, /"quietHours\.from":"00:00"/); assert.ok(!a.call.args.includes('--no-session-persistence'));
   s.event('notify.sent', { kind: 'nag', notif: 'n-x', via: 'telegram', text: 'NAGGED' });
   const b = await say(s, 'second');
   assert.equal(b.call.pid, a.call.pid, 'same process');
